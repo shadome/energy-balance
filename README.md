@@ -14,14 +14,14 @@ The app talks to your spreadsheet through a small Apps Script web app, [`apps-sc
 
 1. Open the spreadsheet that held the old food log, then **Extensions → Apps Script**.
 2. Replace the script's code with the contents of `apps-script/Code.gs`. Set `BODY_KG` near the top to your weight (it only sets the starter activities' kcal/hour), then save.
-3. Pick `setup` in the function list and press **Run**. Google asks for permission: choose your account, then **Advanced → Go to … (unsafe)** (the warning is shown for any script you write yourself) and **Allow**. `setup`:
+3. Pick `setup` in the function list and press **Run**. Google asks for permission: choose your account, then **Advanced → Go to … (unsafe)** and **Allow**. The warning is shown for any script you add yourself. The only permission asked is to *view and manage spreadsheets that this application has been installed in*: the script's first line, `@OnlyCurrentDoc`, limits it to this one spreadsheet. It sends nothing anywhere else. You can withdraw it at any time in your Google account (Security → Third-party apps with account access). `setup`:
    - renames the old log tab (columns `id, datetime, food, quantity`) to **archive**, without changing it;
    - creates the tabs `foods`, `activities`, `food_log`, `sport_log` and `settings`;
    - fills `foods` and `activities` with a starter list of common items, if they are empty (edit or delete rows freely);
    - writes an **API key** to the execution log, shown below the code. Copy it.
    
    Running it again is safe: it adds nothing that is already there.
-4. **Deploy → Manage deployments → ✎ Edit → Version: New version → Deploy** to keep the old URL, or **Deploy → New deployment → Web app** for a new one. Use *Execute as: Me* and *Who has access: **Anyone*** (not "Anyone with a Google account": the app does not sign in to Google). Copy the URL ending in `/exec`. Opening it in a browser should show `{"ok":false,"error":"bad key"}`.
+4. **Deploy → Manage deployments → ✎ Edit → Version: New version → Deploy** to keep the old URL, or **Deploy → New deployment → Web app** for a new one. Use *Execute as: Me* and *Who has access: **Anyone*** (not "Anyone with a Google account": the app does not sign in to Google). Copy the URL ending in `/exec`. Opening it in a browser should show `{"ok":false,"error":"bad key"}`. If the app later reports a permission error when it syncs, delete the `@OnlyCurrentDoc` line, save, run `setup` again (it then asks for access to all your spreadsheets) and deploy a new version.
 5. In the app, open ⚙, paste the URL and the key, then press **Save and sync**.
 
 If the script is not attached to the spreadsheet, add a script property `SHEET_ID` with the spreadsheet's id (Project settings → Script properties).

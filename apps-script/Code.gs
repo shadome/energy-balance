@@ -1,3 +1,5 @@
+/** @OnlyCurrentDoc  Limits this script's access to the one spreadsheet it is attached to. */
+
 /**
  * Energy Balance: Google Sheets backend (Apps Script web app).
  *
@@ -16,6 +18,7 @@
 
 // The spreadsheet's id, from its address (…/spreadsheets/d/<id>/edit). Leave empty when this script was
 // opened from the spreadsheet itself (Extensions → Apps Script). A SHEET_ID script property also works.
+// Using an id needs access to all your spreadsheets: then also delete the @OnlyCurrentDoc line at the top.
 const SHEET_ID = '';
 
 // Your weight, used only by setup() to work out the starter activities' kcal per hour (MET × kg).

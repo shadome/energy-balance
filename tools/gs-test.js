@@ -62,9 +62,15 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Code.
 ctx.setup();
 ctx.setup(); // safe twice
 const names = sheets.map((s) => s.name).sort();
+assert.strictEqual(ss.getSheetByName('foods').getLastRow() - 1, vm.runInContext('STARTER_FOODS.length', ctx), 'setup twice adds no duplicates');
 assert.deepStrictEqual(names, ['activities', 'archive', 'food_log', 'foods', 'settings', 'sport_log']);
 assert.strictEqual(ss.getSheetByName('archive').data[1][2], 'oatmeal');
 assert.ok(props.API_KEY && logs.some((l) => l.includes(props.API_KEY)));
+const starterFoods = ss.getSheetByName('foods').getLastRow() - 1;
+const starterActs = ss.getSheetByName('activities').getLastRow() - 1;
+assert.ok(starterFoods > 20 && starterActs > 5, 'starter lists written once');
+ss.getSheetByName('foods').data.splice(1); // start the write tests from empty lists
+ss.getSheetByName('activities').data.splice(1);
 const K = props.API_KEY;
 
 let r = ctx.doGet({ parameter: { key: 'nope' } });

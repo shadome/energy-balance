@@ -217,8 +217,10 @@ pub fn food_chips(st: &State) -> String {
         );
     }
     if q.is_empty() {
-        if list.is_empty() {
+        if list.is_empty() && st.data.foods.is_empty() {
             o.push_str(r#"<span class="hint">No foods yet: add some in the Foods tab, or log a one-off.</span>"#);
+        } else if list.is_empty() {
+            o.push_str(r#"<span class="hint">Search, or pin foods with ★ in Foods: pinned and most-logged foods show here.</span>"#);
         }
     } else {
         w!(o, r#"<button type="button" class="chip ghost" data-a="one-off" data-v="{0}">{ICON_PLUS}One-off “{0}”</button>"#, esc(q));

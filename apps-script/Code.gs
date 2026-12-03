@@ -1,8 +1,8 @@
 /**
  * Energy Balance: Google Sheets backend (Apps Script web app).
  *
- * One-time setup, from the spreadsheet: Extensions → Apps Script, paste this file, run `setup`
- * (it archives the old food log, creates the tabs and logs the API key), then
+ * One-time setup, from the spreadsheet: Extensions → Apps Script, paste this file, set BODY_KG below, run `setup`
+ * (it archives the old food log, creates the tabs, adds starter foods and activities, and logs the API key), then
  * Deploy → New deployment (or Manage deployments → edit → New version) → Web app,
  * Execute as: Me, Who has access: Anyone. Copy the /exec URL and the key into the app's settings.
  *
@@ -13,6 +13,63 @@
  *           | {"op":"del","table":T,"id":ID}      delete the row with that id (no error if absent)
  * Send the POST body as text/plain so the browser does not need a CORS preflight.
  */
+
+// Your weight, used only by setup() to work out the starter activities' kcal per hour (MET × kg).
+const BODY_KG = 75;
+
+// Starter lists, written by setup() into the foods / activities tabs only while they are empty.
+// Typical table values per 100 g (or 100 ml, or per piece for "pc"): check against your labels and edit freely.
+// [name, unit, kcal, protein, carbs, fat, fibre, usual quantity, pinned]
+const STARTER_FOODS = [
+  ['Porridge oats', 'g', 372, 13.5, 58.7, 7, 10, 60, ''],
+  ['Muesli, no added sugar', 'g', 363, 10, 60, 6.5, 8, 60, ''],
+  ['Semi-skimmed milk', 'ml', 46, 3.4, 4.8, 1.6, 0, 200, ''],
+  ['Plain yogurt (125 g pot)', 'pc', 60, 5, 6, 1.5, 0, 1, ''],
+  ['Skyr / fromage blanc 0%', 'g', 57, 10, 4, 0.2, 0, 150, ''],
+  ['Banana', 'pc', 105, 1.3, 27, 0.4, 3.1, 1, 'x'],
+  ['Apple', 'pc', 95, 0.5, 25, 0.3, 4.4, 1, 'x'],
+  ['Orange', 'pc', 62, 1.2, 15.4, 0.2, 3.1, 1, ''],
+  ['Baguette', 'g', 274, 9.4, 56, 1.3, 2.9, 60, ''],
+  ['Wholemeal bread', 'g', 247, 13, 41, 3.4, 7, 60, ''],
+  ['Butter', 'g', 745, 0.7, 0.6, 82, 0, 10, ''],
+  ['Jam', 'g', 250, 0.4, 60, 0.1, 1, 20, ''],
+  ['Honey', 'g', 304, 0.3, 82, 0, 0.2, 15, ''],
+  ['Egg', 'pc', 72, 6.3, 0.4, 4.8, 0, 2, ''],
+  ['Coffee, black', 'pc', 2, 0.3, 0, 0, 0, 1, 'x'],
+  ['Coffee with milk', 'pc', 25, 1.3, 1.9, 1.3, 0, 1, ''],
+  ['Pasta, cooked', 'g', 158, 5.8, 31, 0.9, 1.8, 250, ''],
+  ['Rice, cooked', 'g', 130, 2.7, 28, 0.3, 0.4, 200, ''],
+  ['Potatoes, boiled', 'g', 87, 1.9, 20, 0.1, 1.8, 250, ''],
+  ['Lentils, cooked', 'g', 116, 9, 20, 0.4, 7.9, 200, ''],
+  ['Chicken breast, cooked', 'g', 165, 31, 0, 3.6, 0, 150, ''],
+  ['Minced beef 5%, raw', 'g', 125, 21, 0, 5, 0, 125, ''],
+  ['Salmon fillet, cooked', 'g', 206, 22, 0, 13, 0, 130, ''],
+  ['Tuna in water, drained', 'g', 116, 26, 0, 1, 0, 100, ''],
+  ['Ham (jambon blanc)', 'g', 115, 20, 1, 3.5, 0, 45, ''],
+  ['Emmental / Comté', 'g', 390, 28, 0, 31, 0, 30, ''],
+  ['Green beans, cooked', 'g', 35, 1.9, 7.9, 0.3, 3.2, 150, ''],
+  ['Mixed salad', 'g', 15, 1.4, 2.9, 0.2, 1.3, 80, ''],
+  ['Tomato', 'pc', 22, 1.1, 4.8, 0.2, 1.5, 1, ''],
+  ['Olive oil', 'g', 884, 0, 0, 100, 0, 10, ''],
+  ['Dark chocolate 70%', 'g', 598, 7.8, 46, 43, 11, 20, ''],
+  ['Almonds', 'g', 579, 21, 22, 50, 12.5, 25, ''],
+  ['Whey protein', 'g', 380, 78, 6, 6, 0, 30, ''],
+  ['Orange juice', 'ml', 45, 0.7, 10.4, 0.2, 0.2, 200, ''],
+  ['Beer 5% (33 cl)', 'pc', 140, 1.5, 11, 0, 0, 1, ''],
+  ['Wine (12.5 cl glass)', 'pc', 85, 0.1, 2.6, 0, 0, 1, ''],
+];
+// [name, MET (total energy as a multiple of resting), usual minutes, pinned]
+const STARTER_ACTIVITIES = [
+  ['Badminton (training)', 7, 90, 'x'],
+  ['Badminton (coaching)', 4, 120, ''],
+  ['Running ~10 km/h', 9.8, 45, ''],
+  ['Cycling ~18 km/h', 6.8, 30, ''],
+  ['Walking ~5 km/h', 3.5, 30, 'x'],
+  ['Strength training', 5, 60, ''],
+  ['Swimming, moderate', 5.8, 45, ''],
+  ['Hiking', 6, 120, ''],
+  ['Yoga / stretching', 2.5, 30, ''],
+];
 
 const SCHEMA = {
   foods: ['id', 'name', 'unit', 'kcal', 'protein', 'carbs', 'fat', 'fibre', 'default_qty', 'pinned', 'barcode'],
@@ -70,10 +127,20 @@ function setup() {
       });
     }
   });
-  // 3. Default settings.
+  // 3. Default settings, and the starter lists if those tabs are empty.
   const st = ss.getSheetByName('settings');
   const have = readTable_(ss, 'settings').map(r => r.key);
-  DEFAULT_SETTINGS.filter(kv => have.indexOf(kv[0]) < 0).forEach(kv => appendRow_(st, headers_(st), { key: kv[0], value: kv[1] }));
+  appendRows_(st, headers_(st), DEFAULT_SETTINGS.filter(kv => have.indexOf(kv[0]) < 0).map(kv => ({ key: kv[0], value: kv[1] })));
+  const starters = {
+    foods: STARTER_FOODS.map(f => ({ name: f[0], unit: f[1], kcal: f[2], protein: f[3], carbs: f[4], fat: f[5], fibre: f[6], default_qty: f[7], pinned: f[8] })),
+    activities: STARTER_ACTIVITIES.map(a => ({ name: a[0], kcal_per_hour: Math.round(a[1] * BODY_KG), default_min: a[2], pinned: a[3] })),
+  };
+  Object.keys(starters).forEach(t => {
+    if (readTable_(ss, t).length) return;
+    const sh = ss.getSheetByName(t);
+    appendRows_(sh, headers_(sh), starters[t].map(o => Object.assign({ id: Utilities.getUuid() }, o)));
+    Logger.log('Added ' + starters[t].length + ' starter rows to ' + t);
+  });
   // 4. Remove the empty default "Sheet1" if it is still there.
   const s1 = ss.getSheetByName('Sheet1');
   if (s1 && s1.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(s1);
@@ -114,6 +181,14 @@ function readTable_(ss, t) {
     out.push(o);
   });
   return out;
+}
+
+/** Appends several rows at once (text columns formatted as text first). */
+function appendRows_(sh, h, objs) {
+  if (!objs.length) return;
+  const range = sh.getRange(sh.getLastRow() + 1, 1, objs.length, h.length);
+  range.setNumberFormats(objs.map(() => h.map(c => (TEXT_COLS.indexOf(c) >= 0 ? '@' : 'General'))));
+  range.setValues(objs.map(o => h.map(c => (c in o ? o[c] : ''))));
 }
 
 function appendRow_(sh, h, obj) {

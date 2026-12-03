@@ -1,6 +1,6 @@
-// End-to-end check of the built app (docs/) in a phone-sized Chromium, against an in-memory fake of the
+// End-to-end check of the built app in a phone-sized Chromium, against an in-memory fake of the
 // Apps Script API and canned Open Food Facts answers.
-// Run: ./build.sh && (cd docs && python3 -m http.server 8765 &) && node tools/e2e.js [screenshot-dir]
+// Run: ./build.sh && (python3 -m http.server 8765 &) && node tools/e2e.js [screenshot-dir]   (from the repository root)
 const { chromium, devices } = require('playwright');
 const path = require('path');
 const assert = require('assert');

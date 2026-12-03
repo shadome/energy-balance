@@ -353,10 +353,14 @@ fn sport_view(st: &State) -> String {
         st.data.activities.len(),
         esc(&st.act_q)
     );
-    o.push_str(r#"<div class="tbl ta"><div class="th"><span>Activity</span><span>kcal/h</span><span>usual</span><span>Pin</span></div><div id="alist">"#);
+    o.push_str(r#"<div class="tbl ta"><div class="th"><span>Activity</span><span>MET</span><span>kcal/h</span><span>usual</span><span>Pin</span></div><div id="alist">"#);
     o.push_str(&act_rows(st));
     o.push_str("</div></div>");
-    o.push_str(r#"<p class="note">kcal/h is the total burnt during the activity, basal included: the day view only adds the part above your basal rate.</p>"#);
+    w!(
+        o,
+        r#"<p class="note">kcal/h is the total burnt during the activity, basal included: the day view only adds the part above your basal rate. With a MET it is MET × your weight ({} kg): change your weight in ⚙ and these follow.</p>"#,
+        fmt_qty(st.data.settings.weight)
+    );
     o
 }
 
@@ -369,13 +373,14 @@ pub fn act_rows(st: &State) -> String {
     for a in list {
         w!(
             o,
-            r#"<div class="tr" data-a="edit-act" data-id="{0}" role="button" tabindex="0"><span class="n">{1}</span><span>{2}</span><span>{3}</span><button type="button" class="pin" data-a="pin-act" data-id="{0}" aria-pressed="{4}" aria-label="Pin">{5}</button></div>"#,
+            r#"<div class="tr" data-a="edit-act" data-id="{0}" role="button" tabindex="0"><span class="n">{1}</span><span class="u">{6}</span><span>{2}</span><span>{3}</span><button type="button" class="pin" data-a="pin-act" data-id="{0}" aria-pressed="{4}" aria-label="Pin">{5}</button></div>"#,
             esc(&a.id),
             esc(&a.name),
             kc(a.kcal_per_hour),
             minutes(a.default_min),
             a.pinned,
-            if a.pinned { "★" } else { "☆" }
+            if a.pinned { "★" } else { "☆" },
+            if a.met > 0.0 { fmt_qty(a.met) } else { "–".into() }
         );
     }
     o
@@ -387,19 +392,37 @@ fn settings_view(st: &State) -> String {
     let s = &st.data.settings;
     let (aw, sl) = energy::rates(s);
     let mut o = String::new();
+    let opt = |v: f64| if v > 0.0 { fmt_qty(v) } else { String::new() };
+    let mut sex = String::new();
+    for (v, label) in [("", "–"), ("f", "Woman"), ("m", "Man")] {
+        w!(sex, r#"<option value="{v}"{}>{label}</option>"#, if s.sex == v { " selected" } else { "" });
+    }
+    let mut daily = String::new();
+    for (v, label) in DAILY_LEVELS {
+        w!(daily, r#"<option value="{v}"{}>{label}</option>"#, if (s.daily - v).abs() < 1e-9 { " selected" } else { "" });
+    }
     w!(
         o,
-        r#"<section class="grp"><div class="ghead"><span>Energy</span></div><form class="form" data-f="settings">
-<label class="fl w2">Maintenance · kcal/day<input id="s-maint" inputmode="decimal" value="{}"></label>
-<label class="fl">Sleep from<input id="s-from" type="time" value="{}"></label>
-<label class="fl">Sleep to<input id="s-to" type="time" value="{}"></label>
+        r#"<section class="grp"><div class="ghead"><span>You and your energy</span></div><form class="form" data-f="settings">
+<label class="fl">Weight · kg<input id="s-weight" data-i="s-prof" inputmode="decimal" value="{}"></label>
+<label class="fl">Height · cm<input id="s-height" data-i="s-prof" inputmode="decimal" value="{}"></label>
+<label class="fl">Age<input id="s-age" data-i="s-prof" inputmode="numeric" value="{}"></label>
+<label class="fl">Sex<select id="s-sex" data-i="s-prof">{sex}</select></label>
+<label class="fl w4">Daily life, without sport<select id="s-daily" data-i="s-prof">{daily}</select></label>
+<p class="note w4" id="s-est">{}</p>
+<label class="fl w2">Maintenance · kcal/day<input id="s-maint" data-i="s-prof" inputmode="decimal" placeholder="estimate" value="{}"></label>
 <label class="fl w2">Asleep ÷ awake rate<input id="s-ratio" inputmode="decimal" value="{}"></label>
-<button class="btn primary w2">Save</button></form>
-<p class="note">Maintenance is what you burn on a day without sport. Awake {} kcal/h, asleep {} kcal/h. Days run from 04:00 to 04:00.</p></section>"#,
-        fmt_qty(s.maintenance),
-        time::fmt_hm(s.sleep_from),
-        time::fmt_hm(s.sleep_to),
+{}{}
+<button class="btn primary w4">Save</button></form>
+<p class="note">Your weight also sets the kcal per hour of activities that have a MET (Sport tab). Awake {} kcal/h, asleep {} kcal/h. Days run from 04:00 to 04:00.</p></section>"#,
+        fmt_qty(s.weight),
+        opt(s.height),
+        opt(s.age),
+        estimate_note(s),
+        s.maintenance_set.map(fmt_qty).unwrap_or_default(),
         fmt_qty(s.sleep_ratio),
+        time_field("s-from", "Sleep from", s.sleep_from, None),
+        time_field("s-to", "Sleep to", s.sleep_to, None),
         kc(aw * 60.0),
         kc(sl * 60.0)
     );
@@ -421,18 +444,6 @@ fn settings_view(st: &State) -> String {
         st.outbox.len(),
         if st.outbox.is_empty() || st.busy { " disabled" } else { "" }
     );
-    w!(
-        o,
-        r#"<section class="grp"><div class="ghead"><span>Label photos · Claude</span></div><form class="form" data-f="ai">
-<label class="fl w4">Claude API key<input id="a-key" type="password" autocomplete="off" placeholder="sk-ant-…" value="{}"></label>
-<label class="fl w4">Model<select id="a-model">"#,
-        esc(&st.ai_key)
-    );
-    for (id, label, _, _) in crate::label::MODELS {
-        w!(o, r#"<option value="{id}"{}>{label}</option>"#, if st.ai_model == id { " selected" } else { "" });
-    }
-    o.push_str(r#"</select></label><button class="btn primary w4">Save</button></form>
-<p class="note">Optional: reads a photo of a nutrition table into the food form. The key stays on this phone. Each photo is shrunk on the phone before it is sent to Anthropic (usually 30–100 KB, never over 250 KB); the cost of each read is shown after it. Create a key at console.anthropic.com (billed separately from a Claude subscription) and set a monthly spend limit there.</p></section>"#);
     o.push_str(r#"<p class="note">Energy Balance · your data lives in your Google Sheet; this phone keeps a copy so the app works offline. Product lookups: Open Food Facts (ODbL).</p>"#);
     o
 }
@@ -470,18 +481,48 @@ fn dlg_foot(can_delete: bool, save: &str) -> String {
 
 fn when_fields(t: time::Min, label: &str) -> String {
     format!(
-        r#"<label class="fl w2">{label} date<input id="f-date" data-i="f-date" type="date" value="{}"></label><label class="fl w2">{label} time<input id="f-time" data-i="f-time" type="time" value="{}"></label>"#,
+        r#"<label class="fl w2">{label} date<input id="f-date" data-i="f-date" type="date" value="{}"></label>{}"#,
         time::fmt_date(t.div_euclid(DAY)),
-        time::fmt_hm(t)
+        time_field("f-time", &format!("{label} time"), t, Some("f-date"))
     )
 }
 
+/// A time chosen in quarter hours: ‹ and › step by 15 minutes (moving the date across midnight when
+/// `date` names its field), and the time itself opens a grid of hours and quarters. The value sits in
+/// a hidden input with the field's id, so forms read it like any other.
+pub fn time_field(id: &str, label: &str, t: time::Min, date: Option<&str>) -> String {
+    let v = time::fmt_hm(t);
+    format!(
+        r#"<div class="fl w2">{}<div class="tp"><button type="button" class="tpb" data-a="tp-step" data-id="{id}" data-v="-1" aria-label="15 minutes earlier">{ICON_PREV}</button><button type="button" class="tpv" data-a="tp-open" data-id="{id}" id="{id}-show">{v}</button><button type="button" class="tpb" data-a="tp-step" data-id="{id}" data-v="1" aria-label="15 minutes later">{ICON_NEXT}</button></div><input type="hidden" id="{id}" data-i="{id}" data-date="{}" value="{v}"></div><div class="tpp w4" id="{id}-pick" hidden></div>"#,
+        esc(label),
+        date.unwrap_or("")
+    )
+}
+
+/// The grid that opens under a time field: the 24 hours, then the four quarters.
+pub fn time_panel(id: &str, hm: time::Min) -> String {
+    let (h, m) = (hm.rem_euclid(DAY) / 60, hm.rem_euclid(DAY) % 60);
+    let mut o = String::from(r#"<div class="tph">"#);
+    for i in 0..24 {
+        w!(o, r#"<button type="button" class="tpc{}" data-a="tp-h" data-id="{id}" data-v="{i}">{i:02}</button>"#, if i == h { " on" } else { "" });
+    }
+    o.push_str(r#"</div><div class="tpm">"#);
+    for q in [0, 15, 30, 45] {
+        w!(o, r#"<button type="button" class="tpc{}" data-a="tp-m" data-id="{id}" data-v="{q}">:{q:02}</button>"#, if q == m { " on" } else { "" });
+    }
+    o.push_str("</div>");
+    o
+}
+
+/// The five values of a food, in the order nutrition labels list them (energy, fat, carbohydrate, fibre,
+/// protein), so they can be typed straight down the table; the keyboard's ↵ goes to the next one.
 fn nutr_fields(n: Option<&Nutr>) -> String {
     let mut o = String::new();
-    for (i, (k, label)) in NUTR_KEYS.iter().zip(["kcal", "Protein", "Carbs", "Fat", "Fibre"]).enumerate() {
+    for (i, label) in [(0, "kcal"), (3, "Fat"), (2, "Carbs"), (4, "Fibre"), (1, "Protein")] {
         w!(
             o,
-            r#"<label class="fl">{label}<input id="f-{k}" inputmode="decimal" value="{}"></label>"#,
+            r#"<label class="fl">{label}<input id="f-{}" inputmode="decimal" enterkeyhint="next" value="{}"></label>"#,
+            NUTR_KEYS[i],
             n.map(|n| field_num(r2(n.get(i)), true)).unwrap_or_default()
         );
     }
@@ -586,7 +627,7 @@ pub fn dialog(st: &State) -> String {
             o.push_str(&dlg_head(if old.is_some() { "Food" } else if *then_log { "New food, then log it" } else { "New food" }));
             w!(
                 o,
-                r#"<div class="fg"><label class="fl w4">Name<input id="f-name" value="{}"></label><button type="button" class="btn w2" data-a="off-search">{ICON_SEARCH}Look up</button><button type="button" class="btn w2" data-a="label-photo">{ICON_CAMERA}Label photo</button></div><div id="offres" class="offres">{}</div>"#,
+                r#"<div class="fg"><label class="fl w4">Name<input id="f-name" value="{}"></label><button type="button" class="btn w2" data-a="off-search">{ICON_SEARCH}Look up</button><button type="button" class="btn w2" data-a="paste-open">{ICON_PASTE}Paste label</button><div class="w4 paste" id="f-pastebox" hidden><textarea id="f-paste" data-i="f-paste" rows="4" placeholder="Copy the nutrition table with Google Lens (or Live Text on iPhone), then paste it here"></textarea><p class="note" id="f-pmsg"></p></div></div><div id="offres" class="offres">{}</div>"#,
                 esc(&name),
                 off_results(st)
             );
@@ -630,25 +671,53 @@ pub fn dialog(st: &State) -> String {
             o.push_str(&dlg_head(if old.is_some() { "Activity" } else if *then_log { "New activity, then log it" } else { "New activity" }));
             w!(
                 o,
-                r#"<div class="fg"><label class="fl w4">Name<input id="f-name" value="{}"></label><label class="fl w2">Total kcal per hour<input id="f-kph" inputmode="decimal" value="{}"></label><label class="fl w2">Usual duration<span class="iu"><input id="f-dmin" inputmode="decimal" value="{}"><i>min</i></span></label><label class="cb w4"><input type="checkbox" id="f-pin"{}>Pinned (one-tap button)</label></div>"#,
+                r#"<div class="fg"><label class="fl w4">Name<input id="f-name" value="{}"></label><label class="fl w2">Intensity · MET<input id="f-met" data-i="f-met" inputmode="decimal" value="{}"></label><label class="fl w2">Total kcal per hour<input id="f-kph" data-i="f-kph" inputmode="decimal" value="{}"></label><label class="fl w2">Usual duration<span class="iu"><input id="f-dmin" inputmode="decimal" value="{}"><i>min</i></span></label><label class="cb w2"><input type="checkbox" id="f-pin"{}>Pinned (one-tap)</label></div>"#,
                 esc(old.map(|a| a.name.as_str()).unwrap_or("")),
+                old.map(|a| field_num(a.met, true)).unwrap_or_default(),
                 old.map(|a| field_num(a.kcal_per_hour, false)).unwrap_or_default(),
                 field_num(old.map(|a| a.default_min).unwrap_or(60.0), false),
                 if old.map(|a| a.pinned).unwrap_or(false) { " checked" } else { "" }
             );
-            o.push_str(r#"<p class="note">Everything burnt in an hour of it, basal included: about MET × your weight in kg (brisk walk 4.3, easy cycling 6.8, running 10 km/h 9.8; at 75 kg, running ≈ 735 kcal/h).</p>"#);
+            w!(
+                o,
+                r#"<p class="note">Everything burnt in an hour of it, basal included. With a MET, that is MET × your weight ({} kg, ⚙) and it follows your weight. Without one, the kcal per hour stays as typed (from a heart-rate watch, say). Some METs: walking 5 km/h 3.5, easy cycling 6.8, badminton 7, running 10 km/h 9.8.</p>"#,
+                fmt_qty(data.settings.weight)
+            );
             o.push_str(&dlg_foot(old.is_some(), if *then_log { "Save and log" } else { "Save" }));
         }
         Dlg::Scan { .. } => {
             o.push_str(&dlg_head("Scan a barcode or QR code"));
             w!(
                 o,
-                r#"<div class="scanbox"><video id="scanv" playsinline muted></video></div><p class="note" id="scanmsg">Starting the camera…</p><div class="fg"><label class="fl w3">Or type the code<input id="f-code" inputmode="numeric"></label><button class="btn offb">Look up</button><button type="button" class="btn w4" data-a="label-photo">{ICON_CAMERA}Photo of the nutrition table</button></div>"#
+                r#"<div class="scanbox"><video id="scanv" playsinline muted></video></div><p class="note" id="scanmsg">Starting the camera…</p><div class="fg"><label class="fl w3">Or type the code<input id="f-code" inputmode="numeric"></label><button class="btn offb">Look up</button><button type="button" class="btn w4" data-a="scan-new">{ICON_PLUS}No barcode: type it in</button></div>"#
             );
         }
     }
     o.push_str("</form>");
     o
+}
+
+/// What the maintenance is and where it comes from, under the profile in ⚙.
+pub fn estimate_note(s: &Settings) -> String {
+    match (s.estimate(), s.maintenance_set) {
+        (Some(e), typed) => {
+            let mut o = format!(
+                "Estimate: <b>{}</b> kcal/day on a day without sport: resting {} kcal (Mifflin–St Jeor, from weight, height, age and sex) × {} for daily life. Sport comes on top, from the Sport tab.",
+                kc(e),
+                kc(s.resting().unwrap_or(0.0)),
+                s.daily
+            );
+            match typed {
+                Some(m) => {
+                    w!(o, " You typed <b>{}</b>, which is used instead: empty the box to use the estimate (it then follows your weight).", kc(m));
+                }
+                None => o.push_str(" Used as your maintenance, and it follows your weight."),
+            }
+            o
+        }
+        (None, Some(m)) => format!("Using the <b>{}</b> kcal/day you typed. Add your height, age and sex for an estimate.", kc(m)),
+        (None, None) => format!("Add your height, age and sex for an estimate of what you burn on a day without sport. Until then {} kcal/day is used.", kc(s.maintenance)),
+    }
 }
 
 /// The options of the food dialog's unit select: grams or millilitres, and pieces only for a food already

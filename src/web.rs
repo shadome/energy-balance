@@ -1,10 +1,8 @@
 //! The browser side: draws the state into the page, turns clicks and typing into state changes,
-//! keeps a copy in localStorage, talks to the sheet and to Open Food Facts, runs the camera, and
-//! sends label photos to the Claude API when a key is set.
+//! keeps a copy in localStorage, talks to the sheet and to Open Food Facts, and runs the camera.
 
 use crate::chart;
 use crate::html::{kc, signed};
-use crate::label;
 use crate::model::{Op, Tables};
 use crate::off::{self, OffItem};
 use crate::state::{Dlg, Form, Live, State, Tab};
@@ -15,7 +13,7 @@ use std::cell::{Cell, RefCell};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::{spawn_local, JsFuture};
-use web_sys::{Document, Element, HtmlDialogElement, HtmlElement, HtmlInputElement, HtmlSelectElement, HtmlVideoElement, Window};
+use web_sys::{Document, Element, HtmlDialogElement, HtmlElement, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement, HtmlVideoElement, Window};
 
 thread_local! {
     static ST: RefCell<Option<State>> = const { RefCell::new(None) };
@@ -28,6 +26,7 @@ const K_CFG: &str = "eb.cfg";
 const K_TABLES: &str = "eb.tables";
 const K_OUTBOX: &str = "eb.outbox";
 const K_SYNC: &str = "eb.lastsync";
+/// Where an earlier version kept a Claude API key: removed at start.
 const K_AI: &str = "eb.ai";
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
@@ -149,8 +148,68 @@ fn apply_live(lives: Vec<Live>) {
                         s.set_value(&v);
                     }
                 }
+                // A time field shows its value on its button.
+                if let Some(show) = el(&format!("{id}-show")) {
+                    show.set_text_content(Some(&v));
+                }
             }
             Live::Html(id, h) => set_html(id, &h),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Time fields (quarter hours)
+
+fn input_el(id: &str) -> Option<HtmlInputElement> {
+    el(id).and_then(|e| e.dyn_into().ok())
+}
+
+fn time_of(id: &str) -> Min {
+    input_el(id).and_then(|i| time::parse_hm(&i.value())).unwrap_or(0)
+}
+
+/// Tells the page an input changed, as if it had been typed in, so the dialog reacts to it.
+fn fire_input(i: &HtmlInputElement) {
+    let init = web_sys::EventInit::new();
+    init.set_bubbles(true);
+    if let Ok(ev) = web_sys::Event::new_with_event_init_dict("input", &init) {
+        let _ = i.dispatch_event(&ev);
+    }
+}
+
+/// Sets a time field, moving its date by `days` when it has one.
+fn set_time(id: &str, hm: Min, days: i64) {
+    let Some(i) = input_el(id) else { return };
+    let v = time::fmt_hm(hm);
+    i.set_value(&v);
+    if let Some(show) = el(&format!("{id}-show")) {
+        show.set_text_content(Some(&v));
+    }
+    if days != 0 {
+        let date = i.get_attribute("data-date").filter(|d| !d.is_empty()).and_then(|d| input_el(&d));
+        if let Some(d) = date {
+            if let Some(day) = time::parse_date(&d.value()) {
+                d.set_value(&time::fmt_date(day + days));
+                fire_input(&d);
+            }
+        }
+    }
+    fire_input(&i);
+    if let Some(p) = el(&format!("{id}-pick")).and_then(|e| e.dyn_into::<HtmlElement>().ok()) {
+        if !p.hidden() {
+            p.set_inner_html(&view::time_panel(id, hm));
+        }
+    }
+}
+
+fn close_pickers(except: &str) {
+    if let Ok(list) = doc().query_selector_all(".tpp") {
+        for i in 0..list.length() {
+            if let Some(p) = list.get(i).and_then(|n| n.dyn_into::<HtmlElement>().ok()) {
+                if p.id() != except {
+                    p.set_hidden(true);
+                }
+            }
         }
     }
 }
@@ -451,118 +510,11 @@ async fn found_code(raw: String) {
     open_dialog();
 }
 
-// ---------------------------------------------------------------- Label photos (Claude API)
-
-/// A progress or error line in whichever dialog asked for the photo.
-fn photo_msg(t: &str) {
-    if with(|s| matches!(s.dlg, Some(Dlg::Scan { .. }))) {
-        scan_msg(t);
-    } else {
-        with(|s| {
-            s.off.clear();
-            s.off_msg = t.to_string();
-        });
-        set_html("offres", &with(|s| view::off_results(s)));
-    }
-}
-
-/// Shrinks the photo: at most `label::MAX_SIDE` pixels on its long side, in greyscale, as WebP (or JPEG
-/// where WebP cannot be encoded), lowering quality then size until it fits in `label::MAX_BYTES`.
-/// Returns (media type, base64 data, size in bytes).
-async fn shrink(file: &web_sys::File) -> Result<(String, String, usize), String> {
-    let url = web_sys::Url::create_object_url_with_blob(file).map_err(|_| "cannot open the photo")?;
-    let img = web_sys::HtmlImageElement::new().map_err(|_| "cannot open the photo")?;
-    img.set_src(&url);
-    let decoded = JsFuture::from(img.decode()).await;
-    let _ = web_sys::Url::revoke_object_url(&url);
-    decoded.map_err(|_| "this file is not a photo the browser can read")?;
-    let (w, h) = (img.natural_width() as f64, img.natural_height() as f64);
-    if w < 1.0 || h < 1.0 {
-        return Err("empty photo".into());
-    }
-    let canvas: web_sys::HtmlCanvasElement = doc().create_element("canvas").map_err(|_| "canvas")?.unchecked_into();
-    let mut side = label::MAX_SIDE as f64;
-    let mut best = None;
-    for _ in 0..4 {
-        let k = (side / w.max(h)).min(1.0);
-        let (cw, ch) = ((w * k).round().max(1.0), (h * k).round().max(1.0));
-        canvas.set_width(cw as u32);
-        canvas.set_height(ch as u32);
-        let ctx: web_sys::CanvasRenderingContext2d =
-            canvas.get_context("2d").ok().flatten().ok_or("canvas")?.unchecked_into();
-        ctx.set_filter("grayscale(1)");
-        ctx.draw_image_with_html_image_element_and_dw_and_dh(&img, 0.0, 0.0, cw, ch).map_err(|_| "cannot draw the photo")?;
-        for q in [0.8, 0.6] {
-            let mut url = canvas.to_data_url_with_type_and_encoder_options("image/webp", &JsValue::from_f64(q)).unwrap_or_default();
-            if !url.starts_with("data:image/webp") {
-                url = canvas.to_data_url_with_type_and_encoder_options("image/jpeg", &JsValue::from_f64(q)).unwrap_or_default();
-            }
-            let Some((head, data)) = url.split_once(',') else { continue };
-            let media = head.trim_start_matches("data:").trim_end_matches(";base64").to_string();
-            let bytes = data.len() / 4 * 3;
-            let fits = bytes <= label::MAX_BYTES;
-            best = Some((media, data.to_string(), bytes));
-            if fits {
-                return Ok(best.unwrap());
-            }
-        }
-        side *= 0.8;
-    }
-    best.ok_or_else(|| "cannot encode the photo".into())
-}
-
-async fn read_label(file: web_sys::File) {
-    let (key, model) = with(|s| (s.ai_key.clone(), s.ai_model.clone()));
-    photo_msg("Shrinking the photo…");
-    let (media, data, bytes) = match shrink(&file).await {
-        Ok(x) => x,
-        Err(e) => return photo_msg(&format!("Could not use the photo: {e}.")),
-    };
-    photo_msg(&format!("Sending {} KB to Claude…", (bytes + 512) / 1024));
-    let init = web_sys::RequestInit::new();
-    init.set_method("POST");
-    init.set_body(&JsValue::from_str(&label::request_body(&model, &media, &data)));
-    let Ok(h) = web_sys::Headers::new() else { return };
-    let _ = h.set("x-api-key", &key);
-    for (k, v) in label::headers(&model) {
-        let _ = h.set(k, v);
-    }
-    init.set_headers(&h);
-    let reply = async {
-        let resp: web_sys::Response = JsFuture::from(win().fetch_with_str_and_init(label::API_URL, &init))
-            .await
-            .map_err(|_| "could not reach the Claude API (offline?)".to_string())?
-            .unchecked_into();
-        let text = JsFuture::from(resp.text().map_err(|_| "unreadable reply")?).await.map_err(|_| "unreadable reply")?;
-        label::parse_response(resp.status(), &text.as_string().unwrap_or_default())
-    }
-    .await;
-    let (item, used) = match reply {
-        Ok(x) => x,
-        Err(e) => return photo_msg(&format!("Label not read: {e}.")),
-    };
-    let note = format!("Read by {} ({} KB sent). Check the values against the label.", used.describe(), (bytes + 512) / 1024);
-    match with(|s| s.dlg.clone()) {
-        Some(Dlg::Scan { then_log }) => {
-            with(|s| {
-                s.open(Dlg::Food { id: None, prefill: Some(item), then_log });
-                s.off_msg = note;
-            });
-            open_dialog();
-        }
-        Some(Dlg::Food { .. }) => {
-            apply_live(with(|s| s.item_fill(&item)));
-            photo_msg(&note);
-        }
-        _ => {}
-    }
-}
-
 // ---------------------------------------------------------------- Events
 
 fn form_values(root: &Element) -> Form {
     let mut f = Form::new();
-    if let Ok(list) = root.query_selector_all("input[id], select[id]") {
+    if let Ok(list) = root.query_selector_all("input[id], select[id], textarea[id]") {
         for i in 0..list.length() {
             let Some(n) = list.get(i) else { continue };
             if let Some(inp) = n.dyn_ref::<HtmlInputElement>() {
@@ -570,6 +522,8 @@ fn form_values(root: &Element) -> Form {
                 f.insert(inp.id(), v);
             } else if let Some(sel) = n.dyn_ref::<HtmlSelectElement>() {
                 f.insert(sel.id(), sel.value());
+            } else if let Some(t) = n.dyn_ref::<HtmlTextAreaElement>() {
+                f.insert(t.id(), t.value());
             }
         }
     }
@@ -693,16 +647,46 @@ fn on_click(e: web_sys::Event) {
             let q = el("f-name").and_then(|e| e.dyn_into::<HtmlInputElement>().ok()).map(|i| i.value()).unwrap_or_default();
             spawn_local(off_search(q));
         }
-        "label-photo" => {
-            if with(|s| s.ai_key.is_empty()) {
-                photo_msg("To read label photos, add a Claude API key in ⚙ (Label photos).");
-            } else if let Some(i) = el("labelpic").and_then(|e| e.dyn_into::<HtmlInputElement>().ok()) {
-                stop_scan(); // the phone's camera app needs the camera
-                scan_msg("Take the photo with the nutrition table filling the frame.");
-                i.set_value("");
-                // Opened once this click handler has returned: the picker's own click would re-enter it.
-                set_timeout(0, move || i.click());
+        "tp-open" => {
+            let pick = format!("{id}-pick");
+            close_pickers(&pick);
+            if let Some(p) = el(&pick).and_then(|e| e.dyn_into::<HtmlElement>().ok()) {
+                if p.hidden() {
+                    p.set_inner_html(&view::time_panel(&id, time_of(&id)));
+                }
+                p.set_hidden(!p.hidden());
             }
+        }
+        "tp-h" | "tp-m" | "tp-step" => {
+            let hm = time_of(&id);
+            let n: i64 = v.parse().unwrap_or(0);
+            match act.as_str() {
+                "tp-h" => set_time(&id, n * 60 + time::floor_step(hm % 60), 0),
+                "tp-m" => {
+                    set_time(&id, hm / 60 * 60 + n, 0);
+                    close_pickers("");
+                }
+                _ => {
+                    let (t, days) = time::step_hm(hm, n);
+                    set_time(&id, t, days);
+                }
+            }
+        }
+        "paste-open" => {
+            if let Some(b) = el("f-pastebox").and_then(|e| e.dyn_into::<HtmlElement>().ok()) {
+                b.set_hidden(!b.hidden());
+                if !b.hidden() {
+                    if let Some(t) = el("f-paste").and_then(|e| e.dyn_into::<HtmlElement>().ok()) {
+                        let _ = t.focus();
+                    }
+                }
+            }
+        }
+        "scan-new" => {
+            stop_scan();
+            let then_log = with(|s| matches!(s.dlg, Some(Dlg::Scan { then_log: true })));
+            with(|s| s.open(Dlg::Food { id: None, prefill: None, then_log }));
+            open_dialog();
         }
         "off-pick" => {
             if let Ok(i) = v.parse::<usize>() {
@@ -757,25 +741,11 @@ fn on_submit(e: web_sys::Event) {
             }
         }
         "settings" => match with(|s| s.save_settings(&values)) {
-            Ok(()) => {
-                with(|s| s.toast = None);
-                changed();
-            }
+            Ok(()) => changed(),
             Err(msg) => {
                 let _ = win().alert_with_message(&msg);
             }
         },
-        "ai" => {
-            with(|s| {
-                s.ai_key = values.get("a-key").cloned().unwrap_or_default().trim().to_string();
-                s.ai_model = values.get("a-model").cloned().unwrap_or_else(|| label::DEFAULT_MODEL.into());
-            });
-            put(K_AI, &with(|s| json!({ "key": s.ai_key, "model": s.ai_model })));
-            if let Some(a) = doc().active_element().and_then(|a| a.dyn_into::<HtmlElement>().ok()) {
-                let _ = a.blur();
-            }
-            render();
-        }
         "cfg" => {
             with(|s| {
                 s.url = values.get("c-url").cloned().unwrap_or_default().trim().to_string();
@@ -888,11 +858,8 @@ pub fn start() {
         st.url = c.get("url").and_then(Value::as_str).unwrap_or("").to_string();
         st.key = c.get("key").and_then(Value::as_str).unwrap_or("").to_string();
     }
-    if let Some(a) = load(K_AI) {
-        st.ai_key = a.get("key").and_then(Value::as_str).unwrap_or("").to_string();
-        if let Some(m) = a.get("model").and_then(Value::as_str).filter(|m| label::MODELS.iter().any(|x| x.0 == *m)) {
-            st.ai_model = m.to_string();
-        }
+    if let Some(s) = store() {
+        let _ = s.remove_item(K_AI);
     }
     st.outbox = load(K_OUTBOX).and_then(|v| v.as_array().map(|a| a.iter().filter_map(Op::from_json).collect())).unwrap_or_default();
     st.last_sync = load(K_SYNC).and_then(|v| v.as_i64());
@@ -908,14 +875,6 @@ pub fn start() {
     listen(&d, "click", on_click);
     listen(&d, "submit", on_submit);
     listen(&d, "input", on_input);
-    listen(&d, "change", |e| {
-        let Some(i) = e.target().and_then(|t| t.dyn_into::<HtmlInputElement>().ok()) else { return };
-        if i.id() == "labelpic" {
-            if let Some(f) = i.files().and_then(|l| l.get(0)) {
-                spawn_local(read_label(f));
-            }
-        }
-    });
     listen(&d, "pointerdown", on_pointer);
     listen(&d, "pointermove", on_pointer);
     if let Some(dlg) = dialog_el() {

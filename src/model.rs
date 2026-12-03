@@ -316,6 +316,9 @@ pub struct Activity {
     pub id: String,
     pub name: String,
     pub kcal_per_hour: f64,
+    /// Intensity as a multiple of resting energy (MET), or 0. With one, `kcal_per_hour` is MET × weight
+    /// and follows the weight set in ⚙; without, it stays as typed (from a heart-rate watch, say).
+    pub met: f64,
     pub default_min: f64,
     pub pinned: bool,
 }
@@ -331,6 +334,7 @@ impl Activity {
             id,
             name,
             kcal_per_hour: num(r, "kcal_per_hour"),
+            met: num(r, "met").max(0.0),
             default_min: if dm > 0.0 { dm } else { 60.0 },
             pinned: flag(r, "pinned"),
         })
@@ -338,8 +342,13 @@ impl Activity {
     pub fn to_row(&self) -> Row {
         obj(json!({
             "id": self.id, "name": self.name, "kcal_per_hour": r2(self.kcal_per_hour),
+            "met": if self.met > 0.0 { json!(r2(self.met)) } else { json!("") },
             "default_min": r2(self.default_min), "pinned": pin(self.pinned),
         }))
+    }
+    /// kcal per hour at `weight` kg: MET × weight when it has a MET, else as typed.
+    pub fn rate_at(&self, weight: f64) -> f64 {
+        if self.met > 0.0 { (self.met * weight).round() } else { self.kcal_per_hour }
     }
     pub fn kcal_for(&self, minutes: f64) -> f64 {
         self.kcal_per_hour * minutes / 60.0
@@ -428,11 +437,30 @@ impl SportEntry {
     }
 }
 
+/// How active a day is without its sport (which is logged on its own): the factor applied to the resting
+/// rate, and what it means. Lower than the usual tables, which count exercise in.
+pub const DAILY_LEVELS: [(f64, &str); 4] = [
+    (1.2, "Mostly sitting: desk job, car"),
+    (1.375, "Some walking: desk job, walking or cycling to places"),
+    (1.55, "On your feet much of the day: teaching, shop, nursing"),
+    (1.725, "Physical work: building, farming, moving"),
+];
+
 /// Energy settings, kept in the `settings` tab as key/value rows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
-    /// Energy burnt on a day without sport, kcal.
+    /// Energy burnt on a day without sport, kcal: `maintenance_set`, else the estimate, else 2200.
     pub maintenance: f64,
+    /// Maintenance typed in ⚙, or None to use the estimate from the profile below.
+    pub maintenance_set: Option<f64>,
+    /// Body weight, kg: for the estimate and for activities with a MET.
+    pub weight: f64,
+    /// Height in cm, age in years (0 when not given), and "m", "f" or "" (for the estimate's formula).
+    pub height: f64,
+    pub age: f64,
+    pub sex: String,
+    /// Daily-life activity factor, one of `DAILY_LEVELS`.
+    pub daily: f64,
     /// Sleep window, minutes after midnight.
     pub sleep_from: i64,
     pub sleep_to: i64,
@@ -442,30 +470,76 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { maintenance: 2200.0, sleep_from: 60, sleep_to: 540, sleep_ratio: 0.65 }
+        Settings {
+            maintenance: 2200.0,
+            maintenance_set: None,
+            weight: 75.0,
+            height: 0.0,
+            age: 0.0,
+            sex: String::new(),
+            daily: 1.375,
+            sleep_from: 60,
+            sleep_to: 540,
+            sleep_ratio: 0.65,
+        }
     }
 }
 
-pub const SETTING_KEYS: [&str; 4] = ["maintenance_kcal", "sleep_from", "sleep_to", "sleep_ratio"];
+pub const SETTING_KEYS: [&str; 9] =
+    ["maintenance_kcal", "weight_kg", "height_cm", "age", "sex", "daily_activity", "sleep_from", "sleep_to", "sleep_ratio"];
 
 impl Settings {
     pub fn from_rows(rows: &[Row]) -> Settings {
         let mut s = Settings::default();
+        let pos = |v: &str| parse_num(v).filter(|v| *v > 0.0);
         for r in rows {
             let v = text(r, "value");
             match text(r, "key").as_str() {
-                "maintenance_kcal" => s.maintenance = parse_num(&v).filter(|v| *v > 0.0).unwrap_or(s.maintenance),
+                "maintenance_kcal" => s.maintenance_set = pos(&v),
+                "weight_kg" => s.weight = pos(&v).unwrap_or(s.weight),
+                "height_cm" => s.height = pos(&v).unwrap_or(0.0),
+                "age" => s.age = pos(&v).unwrap_or(0.0),
+                "sex" => s.sex = norm_sex(&v),
+                "daily_activity" => s.daily = pos(&v).filter(|v| *v >= 1.0 && *v <= 2.5).unwrap_or(s.daily),
                 "sleep_from" => s.sleep_from = time::parse_hm(&v).unwrap_or(s.sleep_from),
                 "sleep_to" => s.sleep_to = time::parse_hm(&v).unwrap_or(s.sleep_to),
                 "sleep_ratio" => s.sleep_ratio = parse_num(&v).filter(|v| *v > 0.0 && *v <= 2.0).unwrap_or(s.sleep_ratio),
                 _ => {}
             }
         }
+        s.settle();
         s
     }
+    /// Works out `maintenance` from what is set.
+    pub fn settle(&mut self) {
+        self.maintenance = self.maintenance_set.or_else(|| self.estimate()).unwrap_or(2200.0);
+    }
+    /// Resting energy (Mifflin–St Jeor) × the daily-life factor, to the nearest 10 kcal; None until the
+    /// weight, height, age and sex are known.
+    pub fn estimate(&self) -> Option<f64> {
+        let s = match self.sex.as_str() {
+            "m" => 5.0,
+            "f" => -161.0,
+            _ => return None,
+        };
+        if self.weight <= 0.0 || self.height <= 0.0 || self.age <= 0.0 {
+            return None;
+        }
+        Some(((10.0 * self.weight + 6.25 * self.height - 5.0 * self.age + s) * self.daily / 10.0).round() * 10.0)
+    }
+    /// Resting energy alone (what the body burns lying still), when the estimate is possible.
+    pub fn resting(&self) -> Option<f64> {
+        self.estimate().map(|e| e / self.daily)
+    }
     pub fn value_of(&self, key: &str) -> String {
+        let opt = |v: f64| if v > 0.0 { fmt_qty(v) } else { String::new() };
         match key {
-            "maintenance_kcal" => fmt_qty(self.maintenance),
+            "maintenance_kcal" => self.maintenance_set.map(fmt_qty).unwrap_or_else(|| "auto".into()),
+            "weight_kg" => fmt_qty(self.weight),
+            "height_cm" => opt(self.height),
+            "age" => opt(self.age),
+            "sex" => self.sex.clone(),
+            "daily_activity" => self.daily.to_string(), // 1.375: more decimals than fmt_qty keeps
             "sleep_from" => time::fmt_hm(self.sleep_from),
             "sleep_to" => time::fmt_hm(self.sleep_to),
             _ => fmt_qty(self.sleep_ratio),
@@ -473,6 +547,15 @@ impl Settings {
     }
     pub fn row(&self, key: &str) -> Row {
         obj(json!({ "key": key, "value": self.value_of(key) }))
+    }
+}
+
+/// "m", "f" or "" from what may be typed in the sheet.
+pub fn norm_sex(v: &str) -> String {
+    match v.trim().to_lowercase().as_str() {
+        "m" | "male" | "man" | "h" | "homme" => "m".into(),
+        "f" | "female" | "woman" | "femme" => "f".into(),
+        _ => String::new(),
     }
 }
 
@@ -737,6 +820,24 @@ mod tests {
         let e = FoodEntry::from_row(&row(json!({"id":"1","datetime":"2026-12-01T08:00:00","food":"B","qty":2,"unit":"PC","kcal":1}))).unwrap();
         assert_eq!(e.unit, "pc");
         assert_eq!(norm_measure(" piece "), "piece");
+    }
+
+    #[test]
+    fn maintenance_estimate() {
+        let rows = |kv: &[(&str, &str)]| kv.iter().map(|(k, v)| row(json!({"key": k, "value": v}))).collect::<Vec<_>>();
+        let s = Settings::from_rows(&rows(&[("maintenance_kcal", "auto"), ("weight_kg", "70")]));
+        assert_eq!((s.maintenance, s.maintenance_set, s.weight), (2200.0, None, 70.0), "no estimate without the profile");
+        // Mifflin–St Jeor, man, 70 kg, 178 cm, 35 y: 10×70 + 6.25×178 − 5×35 + 5 = 1642.5; × 1.375 ≈ 2260.
+        let s = Settings::from_rows(&rows(&[("maintenance_kcal", ""), ("weight_kg", "70"), ("height_cm", "178"), ("age", "35"), ("sex", "Homme"), ("daily_activity", "1.375")]));
+        assert_eq!((s.sex.as_str(), s.estimate(), s.maintenance), ("m", Some(2260.0), 2260.0));
+        assert_eq!(s.value_of("maintenance_kcal"), "auto");
+        let s = Settings::from_rows(&rows(&[("maintenance_kcal", "2450"), ("weight_kg", "62"), ("height_cm", "165"), ("age", "40"), ("sex", "f"), ("daily_activity", "1.2")]));
+        // Woman: 620 + 1031.25 − 200 − 161 = 1290.25; × 1.2 ≈ 1550; a typed maintenance wins.
+        assert_eq!((s.estimate(), s.maintenance), (Some(1550.0), 2450.0));
+        let a = Activity::from_row(&row(json!({"id":"a","name":"Run","kcal_per_hour":735,"met":9.8}))).unwrap();
+        assert_eq!((a.rate_at(70.0), a.rate_at(75.0)), (686.0, 735.0));
+        let w = Activity::from_row(&row(json!({"id":"w","name":"Watch","kcal_per_hour":610,"met":""}))).unwrap();
+        assert_eq!(w.rate_at(70.0), 610.0);
     }
 
     #[test]

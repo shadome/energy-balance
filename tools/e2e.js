@@ -32,7 +32,7 @@ function seed() {
   const portions = [['p1', 'piece', 250], ['p2', 'half', 125], ['p3', 'slice', 25]].map(([id, portion, size]) => ({ id, food_id: 'bag', food: 'Baguette', portion, size }));
   const activities = [
     { id: 'run', name: 'Run', kcal_per_hour: 720, default_min: 45, pinned: 'x' },
-    { id: 'bad', name: 'Badminton', kcal_per_hour: 520, default_min: 90, pinned: 'x' },
+    { id: 'bad', name: 'Badminton', kcal_per_hour: 525, met: 7, default_min: 90, pinned: 'x' },
     { id: 'bike', name: 'Bike commute', kcal_per_hour: 450, default_min: 25, pinned: '' },
     { id: 'gym', name: 'Gym', kcal_per_hour: 380, default_min: 60, pinned: '' },
   ];
@@ -69,7 +69,7 @@ function seed() {
   await page.clock.setFixedTime(new Date(NOW));
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  page.on('console', (m) => { if (m.type() === 'error' && !m.text().includes('ERR_INTERNET_DISCONNECTED') && !m.text().includes('status of 401')) errors.push(m.text()); });
+  page.on('console', (m) => { if (m.type() === 'error' && !m.text().includes('ERR_INTERNET_DISCONNECTED')) errors.push(m.text()); });
 
   const cors = { 'access-control-allow-origin': '*' };
   await page.route('https://script.google.com/**', async (route) => {
@@ -100,46 +100,6 @@ function seed() {
   await page.route('https://world.openfoodfacts.org/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: cors,
     body: JSON.stringify({ status: 1, product: { product_name: 'Nutella', brands: 'Ferrero', nutriments: { 'energy-kcal_100g': 539, proteins_100g: 6.3, carbohydrates_100g: 57.5, fat_100g: 30.9 } } }) }));
 
-  // A fake Claude API: checks what the phone sends and answers like the real API.
-  const claude = [];
-  await page.route('https://api.anthropic.com/**', async (route) => {
-    const req = route.request();
-    const allow = { ...cors, 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST' };
-    if (req.method() === 'OPTIONS') return route.fulfill({ status: 200, headers: allow, body: '' });
-    const h = req.headers();
-    const body = JSON.parse(req.postData());
-    claude.push({ h, body });
-    if (h['x-api-key'] !== 'sk-ant-test') {
-      return route.fulfill({ status: 401, headers: allow, contentType: 'application/json',
-        body: JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } }) });
-    }
-    const answer = { readable: true, name: 'Soupe de lentilles', basis: '100g', kcal: 62, protein: 3.5, carbs: 8.1, fat: 1.2, fibre: 2.4, portion: 300, portion_name: 'Bol', barcode: '' };
-    return route.fulfill({ status: 200, headers: allow, contentType: 'application/json', body: JSON.stringify({
-      id: 'msg_1', type: 'message', role: 'assistant', model: body.model,
-      content: [{ type: 'thinking', thinking: '', signature: 's' }, { type: 'text', text: JSON.stringify(answer) }],
-      stop_reason: 'end_turn', usage: { input_tokens: 2100, output_tokens: 450 } }) });
-  });
-  // A 3000×2250 photo full of fine detail, which compresses badly: the phone must still send ≤ 250 KB.
-  const photo = path.join(require('os').tmpdir(), 'eb-label-test.png');
-  {
-    const W = 3000, H = 2250, raw = Buffer.alloc((W * 3 + 1) * H);
-    let seed = 7;
-    for (let y = 0; y < H; y++) {
-      raw[y * (W * 3 + 1)] = 0;
-      for (let x = 0; x < W * 3; x++) { seed = (seed * 1103515245 + 12345) & 0x7fffffff; raw[y * (W * 3 + 1) + 1 + x] = ((x >> 4) ^ (y >> 3)) & 1 ? seed >> 23 : 255; }
-    }
-    const zlib = require('zlib');
-    const crcT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
-    const crc = (b) => { let c = 0xffffffff; for (const x of b) c = crcT[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
-    const chunk = (t, d) => { const l = Buffer.alloc(4); l.writeUInt32BE(d.length); const td = Buffer.concat([Buffer.from(t), d]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([l, td, c]); };
-    const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(W, 0); ihdr.writeUInt32BE(H, 4); ihdr[8] = 8; ihdr[9] = 2;
-    fs.writeFileSync(photo, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw, { level: 1 })), chunk('IEND', Buffer.alloc(0))]));
-  }
-  const pickPhoto = async (sel) => {
-    const [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click(sel)]);
-    await fc.setFiles(photo);
-  };
-
   const shot = async (name) => { if (shots) await page.screenshot({ path: path.join(shots, name + '.png'), fullPage: true }); };
   const text = (sel) => page.locator(sel).first().textContent();
 
@@ -151,7 +111,7 @@ function seed() {
   await page.fill('#c-key', 'K');
   await page.click('form[data-f=cfg] button.primary');
   await page.waitForFunction(() => document.querySelector('.sync').textContent.includes('✓'));
-  assert.ok((await text('.note')).includes('Awake'), 'energy note');
+  assert.ok((await page.locator('.note', { hasText: 'Awake' }).count()) === 1, 'energy note');
 
   // 2. Day view with the seeded data.
   await page.click('[data-a=tab][data-v=day]');
@@ -215,7 +175,18 @@ function seed() {
   await page.fill('#f-min', '30');
   assert.strictEqual(await page.inputValue('#f-time'), '14:00');
   assert.ok((await text('#f-prev')).includes('360'));
-  await page.fill('#f-time', '13:00');
+  // The time picker: quarter hours only, by ‹ › steps or from the grid.
+  await page.click('#dlg [data-a=tp-step][data-v="-1"]');
+  assert.strictEqual(await page.inputValue('#f-time'), '13:45');
+  await page.click('#f-time-show');
+  await page.waitForSelector('#f-time-pick:not([hidden]) [data-a=tp-h]');
+  assert.strictEqual(await page.locator('#f-time-pick [data-a=tp-m]').count(), 4, ':00 :15 :30 :45 only');
+  await shot('03a-time-picker');
+  await page.click('#f-time-pick [data-a=tp-h][data-v="13"]');
+  await page.click('#f-time-pick [data-a=tp-m][data-v="0"]');
+  assert.strictEqual(await page.inputValue('#f-time'), '13:00');
+  assert.strictEqual(await text('#f-time-show'), '13:00');
+  assert.ok(await page.locator('#f-time-pick').evaluate((p) => p.hidden), 'grid closes once the quarter is picked');
   await page.fill('#f-min', '60');
   assert.strictEqual(await page.inputValue('#f-time'), '13:00', 'start no longer prefilled once edited');
   assert.ok((await text('#f-prev')).includes('720'));
@@ -318,69 +289,56 @@ function seed() {
   await page.click('#dlg .scanbox ~ .fg button');
   await page.waitForFunction(() => (document.querySelector('.toast') || {}).textContent?.includes('Nutella'));
 
-  // 11b. Label photo: needs a key first, then fills the food form from Claude's answer.
+  // 11b. No barcode: paste the nutrition table that Google Lens copied (here column by column).
   await page.click('[data-a=scan-log]');
-  await page.click('#dlg [data-a=label-photo]');
-  assert.ok((await text('#scanmsg')).includes('Claude API key'), 'asks for a key');
-  await page.click('#dlg [data-a=close]');
-  await page.click('[data-a=tab][data-v=settings]');
-  await page.fill('#a-key', 'sk-ant-test');
-  await page.selectOption('#a-model', 'claude-haiku-5-5');
-  await page.click('form[data-f=ai] button.primary');
-  await page.selectOption('#a-model', 'claude-opus-5-5');
-  await page.click('form[data-f=ai] button.primary');
-  await page.click('[data-a=tab][data-v=day]');
-  await page.click('[data-a=scan-log]');
-  await pickPhoto('#dlg [data-a=label-photo]');
-  await page.waitForFunction(() => document.querySelector('#f-name') && document.querySelector('#f-name').value === 'Soupe de lentilles', null, { timeout: 20000 });
-  assert.strictEqual(await page.inputValue('#f-unit'), 'g');
-  assert.strictEqual(await page.inputValue('#f-kcal'), '62');
-  assert.strictEqual(await page.inputValue('#f-pn-0'), 'bol');
-  assert.strictEqual(await page.inputValue('#f-pq-0'), '300');
-  assert.strictEqual(await page.inputValue('#f-dqu'), 'bol');
-  assert.strictEqual(await page.inputValue('#f-dq'), '1');
-  const note = await text('#offres');
-  assert.ok(note.includes('Read by Claude Opus 5.5') && note.includes('KB sent'), note);
-  const sent = claude[claude.length - 1];
-  assert.strictEqual(sent.h['anthropic-dangerous-direct-browser-access'], 'true');
-  assert.ok(sent.h['anthropic-version'] && sent.h['anthropic-beta'].startsWith('server-side-fallback'));
-  assert.strictEqual(sent.body.model, 'claude-opus-5-5');
-  const img = sent.body.messages[0].content[0].source;
-  const kb = (img.data.length * 3) / 4 / 1024;
-  assert.ok(kb <= 250000 / 1024 + 1, `photo sent is ${kb.toFixed(0)} KB`);
-  assert.ok(/^image\/(webp|jpeg)$/.test(img.media_type));
-  console.log(`label photo: 3000×2250 PNG of ${(fs.statSync(photo).size / 1048576).toFixed(1)} MB sent as ${kb.toFixed(0)} KB ${img.media_type}`);
-  await shot('11b-label-read');
+  await page.click('#dlg [data-a=scan-new]');
+  await page.waitForSelector('#f-name');
+  await page.fill('#f-name', 'Galettes de riz');
+  await page.click('#dlg [data-a=paste-open]');
+  await page.fill('#f-paste', 'Valeurs nutritionnelles\npour 100 g\npar galette (7,5 g)\nÉnergie\nMatières grasses\ndont acides gras saturés\nGlucides\ndont sucres\nFibres\nProtéines\nSel\n1614 kJ\n381 kcal\n2,8 g\n0,6 g\n78 g\n0,5 g\n4,2 g\n8,1 g\n0,02 g');
+  assert.strictEqual(await page.inputValue('#f-kcal'), '381');
+  assert.strictEqual(await page.inputValue('#f-fat'), '2.8');
+  assert.strictEqual(await page.inputValue('#f-carbs'), '78');
+  assert.strictEqual(await page.inputValue('#f-fibre'), '4.2');
+  assert.strictEqual(await page.inputValue('#f-protein'), '8.1');
+  assert.strictEqual(await page.inputValue('#f-pq-0'), '7.5');
+  assert.ok((await text('#f-pmsg')).includes('Check them'), await text('#f-pmsg'));
+  const order = await page.locator('#dlg .g5 input').evaluateAll((l) => l.map((i) => i.id));
+  assert.deepStrictEqual(order, ['f-kcal', 'f-fat', 'f-carbs', 'f-fibre', 'f-protein'], 'fields in the order labels print them');
+  await page.fill('#f-pn-0', 'galette');
+  await page.selectOption('#f-dqu', 'galette');
+  await page.fill('#f-dq', '3');
+  await shot('11b-paste-label');
   await page.click('#dlg button.primary');
   await page.waitForFunction(() => document.querySelector('.sync').textContent.includes('✓'));
-  assert.ok(db.food_log.some((x) => x.food === 'Soupe de lentilles' && x.quantity === 1 && x.unit === 'bol' && Math.abs(x.kcal - 186) < 0.01));
-  // In the food form itself, a photo fills the fields in place.
-  await page.click('[data-a=tab][data-v=foods]');
-  await page.click('[data-a=new-food]');
-  await pickPhoto('#dlg [data-a=label-photo]');
-  await page.waitForFunction(() => document.querySelector('#f-name').value === 'Soupe de lentilles', null, { timeout: 20000 });
-  assert.strictEqual(await page.inputValue('#f-fibre'), '2.4');
-  assert.strictEqual(await page.inputValue('#f-dqu'), 'bol', 'the new portion is offered as the usual amount');
-  await page.click('#dlg [data-a=close]');
-  // A wrong key is explained.
-  await page.click('[data-a=tab][data-v=settings]');
-  await page.fill('#a-key', 'sk-ant-wrong');
-  await page.click('form[data-f=ai] button.primary');
-  await page.click('[data-a=tab][data-v=foods]');
-  await page.click('[data-a=new-food]');
-  await pickPhoto('#dlg [data-a=label-photo]');
-  await page.waitForFunction(() => document.querySelector('#offres').textContent.includes('key was refused'), null, { timeout: 20000 });
-  await page.click('#dlg [data-a=close]');
-  await page.click('[data-a=tab][data-v=settings]');
-  await page.fill('#a-key', 'sk-ant-test');
-  await page.click('form[data-f=ai] button.primary');
+  const gal = db.food_log.find((x) => x.food === 'Galettes de riz');
+  assert.ok(gal && gal.quantity === 3 && gal.unit === 'galette' && Math.abs(gal.kcal - 85.725) < 0.01, JSON.stringify(gal));
 
-  // 12. Settings change reaches the sheet.
+  // 12. Settings: a typed maintenance, then the estimate from the profile; the weight moves MET activities.
   await page.click('[data-a=tab][data-v=settings]');
   await page.fill('#s-maint', '2400');
   await page.click('form[data-f=settings] button.primary');
   await page.waitForFunction(() => document.querySelector('.sync').textContent.includes('✓'));
   assert.strictEqual(db.settings.find((r) => r.key === 'maintenance_kcal').value, '2400');
+  await page.fill('#s-weight', '70');
+  await page.fill('#s-height', '178');
+  await page.fill('#s-age', '35');
+  await page.selectOption('#s-sex', 'm');
+  await page.selectOption('#s-daily', '1.375');
+  assert.ok((await text('#s-est')).includes('2260') && (await text('#s-est')).includes('You typed'), await text('#s-est'));
+  await page.fill('#s-maint', '');
+  assert.ok((await text('#s-est')).includes('Used as your maintenance'));
+  await page.click('#s-from-show');
+  await page.click('#s-from-pick [data-a=tp-h][data-v="0"]');
+  await page.click('#s-from-pick [data-a=tp-m][data-v="30"]');
+  await shot('12-settings');
+  await page.click('form[data-f=settings] button.primary');
+  await page.waitForFunction(() => document.querySelector('.sync').textContent.includes('✓'));
+  const setv = (k) => db.settings.find((r) => r.key === k).value;
+  assert.deepStrictEqual([setv('maintenance_kcal'), setv('weight_kg'), setv('sex'), setv('sleep_from')], ['auto', '70', 'm', '00:30']);
+  assert.strictEqual(db.activities.find((a) => a.id === 'bad').kcal_per_hour, 490, '7 MET × 70 kg');
+  assert.strictEqual(db.activities.find((a) => a.id === 'run').kcal_per_hour, 720, 'a rate without MET stays');
+  assert.ok((await text('.toast')).includes('1 activity'));
 
   // 13. Reload: comes back from the phone's copy.
   await page.reload();

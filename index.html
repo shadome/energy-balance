@@ -13,17 +13,16 @@
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="preload" href="fonts/big-shoulders-display.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css?v=41962e9e9e">
+<link rel="stylesheet" href="style.css?v=2ff20e4707">
 </head>
 <body>
 <div id="app" class="app"><p class="boot">Loading…</p></div>
 <div id="toast"></div>
 <dialog id="dlg" class="dlg"></dialog>
-<input type="file" id="labelpic" accept="image/*" capture="environment" hidden>
 <script type="module">
 // The whole app is Rust compiled to WebAssembly; this only loads it and the offline service worker.
-import init from './pkg/energy_balance.js?v=41962e9e9e';
-init({ module_or_path: './pkg/energy_balance_bg.wasm?v=41962e9e9e' })
+import init from './pkg/energy_balance.js?v=2ff20e4707';
+init({ module_or_path: './pkg/energy_balance_bg.wasm?v=2ff20e4707' })
   .catch((e) => { document.getElementById('app').innerHTML = '<p class="boot">Could not start: ' + e + '</p>'; });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 </script>

@@ -8,7 +8,7 @@ pub const PRODUCT_URL: &str = "https://world.openfoodfacts.org/api/v2/product/";
 pub const SEARCH_URL: &str = "https://search.openfoodfacts.org/search";
 const FIELDS: &str = "code,product_name,brands,nutriments,serving_quantity,serving_quantity_unit";
 
-/// A food found elsewhere (Open Food Facts, or a label photo), used to fill the food form.
+/// A food found on Open Food Facts, used to fill the food form.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OffItem {
     pub code: String,

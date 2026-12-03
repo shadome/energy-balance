@@ -3,7 +3,7 @@
 /**
  * Energy Balance: Google Sheets backend (Apps Script web app).
  *
- * One-time setup, from the spreadsheet: Extensions → Apps Script, paste this file, set BODY_KG below, run `setup`
+ * One-time setup, from the spreadsheet: Extensions → Apps Script, paste this file, run `setup`
  * (it archives the old food log, creates the tabs, adds starter foods and activities, and logs the API key), then
  * Deploy → New deployment (or Manage deployments → edit → New version) → Web app,
  * Execute as: Me, Who has access: Anyone. Copy the /exec URL and the key into the app's settings.
@@ -21,11 +21,8 @@
 // Using an id needs access to all your spreadsheets: then also delete the @OnlyCurrentDoc line at the top.
 const SHEET_ID = '';
 
-// Your weight, used only by setup() to work out the starter activities' kcal per hour (MET × kg).
-const BODY_KG = 75;
-
 // Starter lists, written by setup() into the foods / activities tabs only while they are empty.
-// Typical table values per 100 g (or per 100 ml for drinks): check against your labels and edit freely.
+// Vegetarian. Typical table values per 100 g (or per 100 ml for drinks): check against your labels and edit freely.
 // Portions say how much one piece, slice, glass… weighs, so the app can log "2 slices" as well as "50 g".
 // [name, unit, kcal, protein, carbs, fat, fibre (per 100 g or ml), [[portion, size in g or ml], …], [usual quantity, of what], pinned]
 const STARTER_FOODS = [
@@ -48,8 +45,8 @@ const STARTER_FOODS = [
   ['Rice, cooked', 'g', 130, 2.7, 28, 0.3, 0.4, [['plate', 200]], [1, 'plate'], ''],
   ['Potatoes, boiled', 'g', 87, 1.9, 20, 0.1, 1.8, [['piece', 150], ['plate', 250]], [1, 'plate'], ''],
   ['Lentils, cooked', 'g', 116, 9, 20, 0.4, 7.9, [['plate', 200]], [1, 'plate'], ''],
-  ['Salmon fillet, cooked', 'g', 206, 22, 0, 13, 0, [['fillet', 130]], [1, 'fillet'], ''],
-  ['Tuna in water, drained', 'g', 116, 26, 0, 1, 0, [['can', 100]], [1, 'can'], ''],
+  ['Tofu, firm', 'g', 144, 17.3, 2.8, 8.7, 2.3, [['portion', 125]], [1, 'portion'], ''],
+  ['Chickpeas, cooked', 'g', 164, 8.9, 27.4, 2.6, 7.6, [['plate', 200], ['can (drained)', 265]], [1, 'plate'], ''],
   ['Emmental / Comté', 'g', 390, 28, 0, 31, 0, [['portion', 30], ['slice', 20]], [1, 'portion'], ''],
   ['Green beans, cooked', 'g', 35, 1.9, 7.9, 0.3, 3.2, [['plate', 150]], [1, 'plate'], ''],
   ['Mixed salad', 'g', 15, 1.4, 2.9, 0.2, 1.3, [['bowl', 80]], [1, 'bowl'], ''],
@@ -62,9 +59,10 @@ const STARTER_FOODS = [
   ['Beer 5%', 'ml', 43, 0.5, 3.6, 0, 0, [['demi', 250], ['bottle', 330], ['pint', 500]], [1, 'bottle'], ''],
   ['Wine, red or white', 'ml', 83, 0.1, 2.6, 0, 0, [['glass', 125], ['bottle', 750]], [1, 'glass'], ''],
 ];
-// The first starter list (some values per piece, meat, black coffee). setup() turns those rows into the ones above,
-// keeping their ids and pins, as long as their unit and kcal were not changed since: [name, unit, kcal, now called].
-// An empty "now called" removes the row (meat, drinks without calories); the food log keeps its own values.
+// Earlier starter lists (some values per piece; meat, fish, black coffee). setup() turns those rows into the ones
+// above, keeping their ids and pins, as long as their unit and kcal were not changed and they have no portions
+// yet: [name, unit, kcal, now called]. An empty "now called" removes the row (meat, fish, drinks without calories)
+// even if it has portions; the food log keeps its own values.
 const OLD_STARTERS = [
   ['Porridge oats', 'g', 372], ['Muesli, no added sugar', 'g', 363], ['Semi-skimmed milk', 'ml', 46],
   ['Plain yogurt (125 g pot)', 'pc', 60, 'Plain yogurt'], ['Skyr / fromage blanc 0%', 'g', 57], ['Banana', 'pc', 105],
@@ -72,15 +70,18 @@ const OLD_STARTERS = [
   ['Jam', 'g', 250], ['Honey', 'g', 304], ['Egg', 'pc', 72], ['Coffee, black', 'pc', 2, ''],
   ['Coffee with milk', 'pc', 25, 'Café au lait (half milk)'], ['Pasta, cooked', 'g', 158], ['Rice, cooked', 'g', 130],
   ['Potatoes, boiled', 'g', 87], ['Lentils, cooked', 'g', 116], ['Chicken breast, cooked', 'g', 165, ''],
-  ['Minced beef 5%, raw', 'g', 125, ''], ['Salmon fillet, cooked', 'g', 206], ['Tuna in water, drained', 'g', 116],
+  ['Minced beef 5%, raw', 'g', 125, ''], ['Salmon fillet, cooked', 'g', 206, ''], ['Tuna in water, drained', 'g', 116, ''],
   ['Ham (jambon blanc)', 'g', 115, ''], ['Emmental / Comté', 'g', 390], ['Green beans, cooked', 'g', 35],
   ['Mixed salad', 'g', 15], ['Tomato', 'pc', 22], ['Olive oil', 'g', 884], ['Dark chocolate 70%', 'g', 598],
   ['Almonds', 'g', 579], ['Whey protein', 'g', 380], ['Orange juice', 'ml', 45], ['Beer 5% (33 cl)', 'pc', 140, 'Beer 5%'],
   ['Wine (12.5 cl glass)', 'pc', 85, 'Wine, red or white'],
 ];
+// Starters added since, written into a sheet whose earlier starters were just removed or upgraded.
+const ADDED_STARTERS = ['Tofu, firm', 'Chickpeas, cooked'];
 // [name, MET (total energy as a multiple of resting), usual minutes, pinned]
-// METs from the Compendium of Physical Activities (Ainsworth et al., 2011; 2024 update). kcal per hour = MET × BODY_KG,
-// written once by setup(). They are averages for the effort named: a heart-rate watch gives better per-session figures.
+// METs from the Compendium of Physical Activities (Ainsworth et al., 2011; 2024 update). kcal per hour = MET × the
+// weight in the settings tab (weight_kg, set in the app's ⚙, 75 kg until then); the app recomputes it when the weight
+// changes. They are averages for the effort named: a heart-rate watch gives better per-session figures.
 const STARTER_ACTIVITIES = [
   ['Badminton, training', 7, 90, 'x'],
   ['Badminton, coaching', 4, 120, ''],
@@ -99,7 +100,8 @@ const SCHEMA = {
   foods: ['id', 'name', 'unit', 'kcal', 'protein', 'carbs', 'fat', 'fibre', 'default_qty', 'default_portion', 'pinned', 'barcode'],
   // How much one portion of a food weighs, in the food's unit: Baguette · slice · 25.
   portions: ['id', 'food_id', 'food', 'portion', 'size'],
-  activities: ['id', 'name', 'kcal_per_hour', 'default_min', 'pinned'],
+  // met: intensity as a multiple of resting energy. With one, kcal_per_hour = met × weight_kg (the app keeps it so).
+  activities: ['id', 'name', 'kcal_per_hour', 'met', 'default_min', 'pinned'],
   food_log: ['id', 'datetime', 'food_id', 'food', 'quantity', 'unit', 'kcal', 'protein', 'carbs', 'fat', 'fibre'],
   sport_log: ['id', 'start', 'minutes', 'activity_id', 'activity', 'kcal'],
   settings: ['key', 'value'],
@@ -107,7 +109,8 @@ const SCHEMA = {
 // Columns kept as plain text so Sheets never turns them into dates or numbers (barcodes keep leading zeros).
 const TEXT_COLS = ['id', 'datetime', 'start', 'food_id', 'activity_id', 'barcode', 'key', 'value', 'unit', 'name', 'food', 'activity',
   'portion', 'default_portion'];
-const DEFAULT_SETTINGS = [['maintenance_kcal', '2200'], ['sleep_from', '01:00'], ['sleep_to', '09:00'], ['sleep_ratio', '0.65']];
+// maintenance_kcal "auto": estimated by the app from weight_kg, height_cm, age, sex and daily_activity (set in ⚙).
+const DEFAULT_SETTINGS = [['maintenance_kcal', 'auto'], ['weight_kg', '75'], ['sleep_from', '01:00'], ['sleep_to', '09:00'], ['sleep_ratio', '0.65']];
 const OLD_LOG_HEADER = 'id,datetime,food,quantity';
 
 function idCol_(table) { return table === 'settings' ? 'key' : 'id'; }
@@ -156,8 +159,15 @@ function setup() {
   });
   // 3. Default settings, and the starter lists if those tabs are empty.
   const st = ss.getSheetByName('settings');
-  const have = readTable_(ss, 'settings').map(r => r.key);
-  appendRows_(st, headers_(st), DEFAULT_SETTINGS.filter(kv => have.indexOf(kv[0]) < 0).map(kv => ({ key: kv[0], value: kv[1] })));
+  const settings = readTable_(ss, 'settings');
+  const have = settings.map(r => r.key);
+  const acts = readTable_(ss, 'activities');
+  // The weight: as set, or the one the earlier starter activities were computed with (BODY_KG), or 75 kg.
+  const set = settings.filter(r => r.key === 'weight_kg').map(r => Number(r.value)).filter(w => w > 0)[0];
+  const weight = set || upgradeActivities_(ss, acts, 0) || 75;
+  if (set) upgradeActivities_(ss, acts, set);
+  appendRows_(st, headers_(st), DEFAULT_SETTINGS.filter(kv => have.indexOf(kv[0]) < 0)
+    .map(kv => ({ key: kv[0], value: kv[0] === 'weight_kg' ? String(weight) : kv[1] })));
   const foods = readTable_(ss, 'foods');
   if (!foods.length) {
     const rows = STARTER_FOODS.map(f => starterFood_(f, Utilities.getUuid()));
@@ -170,7 +180,7 @@ function setup() {
   }
   if (!readTable_(ss, 'activities').length) {
     const sh = ss.getSheetByName('activities');
-    const rows = STARTER_ACTIVITIES.map(a => ({ id: Utilities.getUuid(), name: a[0], kcal_per_hour: Math.round(a[1] * BODY_KG), default_min: a[2], pinned: a[3] }));
+    const rows = STARTER_ACTIVITIES.map(a => ({ id: Utilities.getUuid(), name: a[0], kcal_per_hour: Math.round(a[1] * weight), met: a[1], default_min: a[2], pinned: a[3] }));
     appendRows_(sh, headers_(sh), rows);
     Logger.log('Added ' + rows.length + ' starter activities');
   }
@@ -182,6 +192,31 @@ function setup() {
   const props = PropertiesService.getScriptProperties();
   if (!props.getProperty('API_KEY')) props.setProperty('API_KEY', Utilities.getUuid().replace(/-/g, ''));
   Logger.log('API key: ' + props.getProperty('API_KEY'));
+}
+
+/**
+ * Starter activities written before the met column: the ones whose kcal per hour is still MET × the same weight
+ * get their MET, so they follow the weight from now on; edited ones keep their own rate. With `weight` 0 the weight
+ * is worked out from the rows (the BODY_KG they were made with). Returns the weight used, or 0 if none matched.
+ */
+function upgradeActivities_(ss, acts, weight) {
+  const cands = acts
+    .filter(r => String(r.met === undefined ? '' : r.met).trim() === '')
+    .map(r => ({ r: r, a: STARTER_ACTIVITIES.filter(a => a[0] === String(r.name).trim())[0] }))
+    .filter(c => c.a && Number(c.r.kcal_per_hour) > 0);
+  if (!cands.length) return 0;
+  if (!weight) {
+    const w = cands.map(c => Number(c.r.kcal_per_hour) / c.a[1]).sort((x, y) => x - y);
+    weight = Math.round(w[Math.floor(w.length / 2)]);
+  }
+  const ops = cands
+    .filter(c => Math.abs(Number(c.r.kcal_per_hour) - Math.round(c.a[1] * weight)) <= 1)
+    .map(c => ({ op: 'put', table: 'activities', row: { id: c.r.id, met: c.a[1] } }));
+  if (ops.length) {
+    applyOps_(ss, ops);
+    Logger.log(ops.length + ' starter activities now follow your weight (' + weight + ' kg)');
+  }
+  return ops.length ? weight : 0;
 }
 
 function starterFood_(f, id) {
@@ -205,7 +240,9 @@ function upgradeStarters_(ss, foods) {
     const old = OLD_STARTERS.filter(o => o[0] === String(r.name).trim())[0];
     if (!old || String(r.unit).trim() !== old[1] || Number(r.kcal) !== old[2]) return;
     const to = old.length > 3 ? old[3] : old[0];
-    portions.filter(p => p.food_id === r.id).forEach(p => ops.push({ op: 'del', table: 'portions', id: p.id }));
+    const mine = portions.filter(p => p.food_id === r.id);
+    if (to && (mine.length || String(r.default_portion || '').trim())) return; // already has portions: yours now
+    mine.forEach(p => ops.push({ op: 'del', table: 'portions', id: p.id }));
     if (!to) {
       ops.push({ op: 'del', table: 'foods', id: r.id });
       removed++;
@@ -218,8 +255,18 @@ function upgradeStarters_(ss, foods) {
     starterPortions_(f, r.id).forEach(p => ops.push({ op: 'put', table: 'portions', row: p }));
     changed++;
   });
+  let added = 0;
+  if (changed || removed) {
+    const names = foods.map(r => String(r.name).trim());
+    STARTER_FOODS.filter(f => ADDED_STARTERS.indexOf(f[0]) >= 0 && names.indexOf(f[0]) < 0).forEach(f => {
+      const row = starterFood_(f, Utilities.getUuid());
+      ops.push({ op: 'put', table: 'foods', row: row });
+      starterPortions_(f, row.id).forEach(p => ops.push({ op: 'put', table: 'portions', row: p }));
+      added++;
+    });
+  }
   if (ops.length) applyOps_(ss, ops);
-  if (changed || removed) Logger.log('Starter foods: ' + changed + ' now per 100 g with portions, ' + removed + ' removed');
+  if (changed || removed) Logger.log('Starter foods: ' + changed + ' now per 100 g with portions, ' + removed + ' removed, ' + added + ' added');
 }
 
 function cellOut_(v, tz) {

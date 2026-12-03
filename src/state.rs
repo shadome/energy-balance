@@ -67,9 +67,6 @@ pub struct State {
     pub outbox: Vec<Op>,
     pub url: String,
     pub key: String,
-    /// Claude API key and model for reading label photos; kept on this phone only.
-    pub ai_key: String,
-    pub ai_model: String,
     pub tab: Tab,
     pub day: i64,
     pub month: (i64, u32),
@@ -103,6 +100,37 @@ fn fnum(form: &Form, k: &str) -> Result<f64, String> {
     parse_num(&s).filter(|v| *v >= 0.0).ok_or_else(|| format!("“{s}” is not a number"))
 }
 
+/// The settings in the ⚙ form. An empty maintenance means "use the estimate".
+pub fn settings_from_form(form: &Form, old: &Settings) -> Result<Settings, String> {
+    let within = |k: &str, lo: f64, hi: f64, what: &str| -> Result<f64, String> {
+        let v = fnum(form, k)?;
+        if v != 0.0 && !(lo..=hi).contains(&v) {
+            return Err(format!("{what}: between {lo} and {hi}"));
+        }
+        Ok(v)
+    };
+    let m = within("s-maint", 800.0, 6000.0, "Maintenance (kcal/day)")?;
+    let weight = within("s-weight", 30.0, 300.0, "Weight (kg)")?;
+    let ratio = fnum(form, "s-ratio")?;
+    if !(0.2..=1.5).contains(&ratio) {
+        return Err("Sleep ratio: between 0.2 and 1.5".into());
+    }
+    let mut s = Settings {
+        maintenance: 0.0,
+        maintenance_set: (m > 0.0).then_some(m),
+        weight: if weight > 0.0 { weight } else { old.weight },
+        height: within("s-height", 100.0, 250.0, "Height (cm)")?,
+        age: within("s-age", 10.0, 110.0, "Age")?,
+        sex: norm_sex(&f(form, "s-sex")),
+        daily: parse_num(&f(form, "s-daily")).filter(|v| (1.0..=2.5).contains(v)).unwrap_or(old.daily),
+        sleep_from: time::parse_hm(&f(form, "s-from")).ok_or("Sleep start?")?,
+        sleep_to: time::parse_hm(&f(form, "s-to")).ok_or("Sleep end?")?,
+        sleep_ratio: ratio,
+    };
+    s.settle();
+    Ok(s)
+}
+
 fn fat(form: &Form) -> Result<Min, String> {
     let d = time::parse_date(&f(form, "f-date")).ok_or("Pick a date")?;
     let t = time::parse_hm(&f(form, "f-time")).ok_or("Pick a time")?;
@@ -127,8 +155,6 @@ impl State {
             outbox: Vec::new(),
             url: String::new(),
             key: String::new(),
-            ai_key: String::new(),
-            ai_model: crate::label::DEFAULT_MODEL.into(),
             tab: Tab::Day,
             day,
             month: (y, m),
@@ -158,12 +184,10 @@ impl State {
     }
 
     /// "Now" on the day being viewed: the current time, or the same clock time on another day.
+    /// The time new entries get: now on the viewed day, on the quarter hour (14:38 → 14:30).
     pub fn view_now(&self) -> Min {
-        if self.day == self.today() {
-            self.now
-        } else {
-            time::same_time_on(self.day, self.now)
-        }
+        let t = if self.day == self.today() { self.now } else { time::same_time_on(self.day, self.now) };
+        time::floor_step(t)
     }
 
     pub fn refresh(&mut self) {
@@ -317,25 +341,29 @@ impl State {
         }
     }
 
+    /// Saves ⚙ → Energy. Activities with a MET get the kcal per hour of the weight saved, with an undo.
     pub fn save_settings(&mut self, form: &Form) -> Result<(), String> {
-        let m = fnum(form, "s-maint")?;
-        if m < 500.0 {
-            return Err("Maintenance looks too low".into());
-        }
-        let from = time::parse_hm(&f(form, "s-from")).ok_or("Sleep start: HH:MM")?;
-        let to = time::parse_hm(&f(form, "s-to")).ok_or("Sleep end: HH:MM")?;
-        let ratio = fnum(form, "s-ratio")?;
-        if !(0.2..=1.5).contains(&ratio) {
-            return Err("Sleep ratio: between 0.2 and 1.5".into());
-        }
-        let s = Settings { maintenance: m, sleep_from: from, sleep_to: to, sleep_ratio: ratio };
-        let ops = SETTING_KEYS
+        let s = settings_from_form(form, &self.data.settings)?;
+        let mut ops = SETTING_KEYS
             .iter()
             .filter(|k| s.value_of(k) != self.data.settings.value_of(k) || !self.tables.settings.iter().any(|r| text(r, "key") == **k))
             .map(|k| Op::put("settings", s.row(k)))
             .collect::<Vec<_>>();
+        let mut moved = 0;
+        for a in &self.data.activities {
+            let r = a.rate_at(s.weight);
+            if r != a.kcal_per_hour {
+                ops.push(Op::put("activities", Activity { kcal_per_hour: r, ..a.clone() }.to_row()));
+                moved += 1;
+            }
+        }
+        self.toast = None;
         if !ops.is_empty() {
-            self.commit(ops);
+            let undo = self.commit(ops);
+            if moved > 0 {
+                let text = format!("At {} kg: new kcal per hour for {moved} activit{}", fmt_qty(s.weight), if moved == 1 { "y" } else { "ies" });
+                self.toast(text, undo, None);
+            }
         }
         Ok(())
     }
@@ -366,14 +394,33 @@ impl State {
 
     /// Start of a new sport session that ends now (on the viewed day).
     pub fn sport_start_for(&self, minutes: f64) -> Min {
-        self.view_now() - minutes.round() as Min
+        time::floor_step(self.view_now() - minutes.round() as Min)
     }
 
     /// Reacts to typing in the open dialog: keeps derived fields in step until the person edits them.
     pub fn live(&mut self, form: &Form, field: &str) -> Vec<Live> {
         self.dirty.insert(field.to_string());
         let mut out = Vec::new();
+        let weight = self.data.settings.weight;
         match self.dlg.clone() {
+            _ if field == "s-prof" => {
+                if let Ok(s) = settings_from_form(form, &self.data.settings) {
+                    out.push(Live::Html("s-est", crate::view::estimate_note(&s)));
+                }
+            }
+            Some(Dlg::Activity { .. }) if field == "f-met" => {
+                let met = fnum(form, "f-met").unwrap_or(0.0);
+                if met > 0.0 {
+                    out.push(Live::Value("f-kph", crate::html::field_num((met * weight).round(), false)));
+                }
+            }
+            Some(Dlg::Activity { .. }) if field == "f-kph" => {
+                // A rate of your own no longer follows the weight.
+                let met = fnum(form, "f-met").unwrap_or(0.0);
+                if met > 0.0 && fnum(form, "f-kph").ok() != Some((met * weight).round()) {
+                    out.push(Live::Value("f-met", String::new()));
+                }
+            }
             Some(Dlg::Sport { id, activity_id }) if field == "f-min" => {
                 let Ok(min) = fnum(form, "f-min") else { return out };
                 if !self.dirty.contains("f-time") && !self.dirty.contains("f-date") {
@@ -401,16 +448,8 @@ impl State {
                     out.push(Live::Html("f-prev", crate::view::nutr_line(&n)));
                 }
             }
-            Some(Dlg::Food { .. }) if field == "f-unit" || field == "f-pn" => {
-                let u = Unit::parse(&f(form, "f-unit"));
-                out.push(Live::Html("f-basis", format!("per {}", u.basis())));
-                let rows = (0..).take_while(|i| form.contains_key(&format!("f-pn-{i}"))).count();
-                for i in 0..rows {
-                    out.push(Live::Html(PU[i.min(PU.len() - 1)], if u == Unit::Pc { String::new() } else { u.code().to_string() }));
-                }
-                let names: Vec<String> = (0..rows).map(|i| f(form, &format!("f-pn-{i}"))).collect();
-                out.push(Live::Html("f-dqu", crate::view::measure_options(u, &names, &f(form, "f-dqu"))));
-            }
+            Some(Dlg::Food { .. }) if field == "f-unit" || field == "f-pn" => out = unit_lives(form),
+            Some(Dlg::Food { .. }) if field == "f-paste" => out = paste_fill(form),
             _ => {}
         }
         out
@@ -617,15 +656,20 @@ impl State {
                 if name.is_empty() {
                     return Err("Name?".into());
                 }
-                let kph = fnum(form, "f-kph")?;
+                let met = fnum(form, "f-met")?;
+                if met > 25.0 {
+                    return Err("A MET is between 1 (resting) and about 20".into());
+                }
+                let kph = if met > 0.0 { (met * self.data.settings.weight).round() } else { fnum(form, "f-kph")? };
                 if kph <= 0.0 {
-                    return Err("Kcal per hour?".into());
+                    return Err("Kcal per hour, or a MET?".into());
                 }
                 let dm = fnum(form, "f-dmin")?;
                 let a = Activity {
                     id: id.clone().unwrap_or_else(|| self.new_id()),
                     name,
                     kcal_per_hour: kph,
+                    met,
                     default_min: if dm > 0.0 { dm } else { 60.0 },
                     pinned: f(form, "f-pin") == "1",
                 };
@@ -685,6 +729,76 @@ impl State {
     pub fn summary(&self, day: i64) -> energy::DaySummary {
         energy::summarize(&self.data, day, self.now)
     }
+}
+
+/// The food dialog's labels and choices that depend on its unit and portion names.
+fn unit_lives(form: &Form) -> Vec<Live> {
+    let u = Unit::parse(&f(form, "f-unit"));
+    let mut out = vec![Live::Html("f-basis", format!("per {}", u.basis()))];
+    let rows = (0..PN.len()).take_while(|i| form.contains_key(PN[*i])).count();
+    for id in PU.iter().take(rows) {
+        out.push(Live::Html(id, if u == Unit::Pc { String::new() } else { u.code().to_string() }));
+    }
+    let names: Vec<String> = (0..rows).map(|i| f(form, PN[i])).collect();
+    out.push(Live::Html("f-dqu", crate::view::measure_options(u, &names, &f(form, "f-dqu"))));
+    out
+}
+
+/// Fills the food dialog from nutrition-table text pasted into it, and says what was found.
+fn paste_fill(form: &Form) -> Vec<Live> {
+    let text = f(form, "f-paste");
+    let found = crate::labeltext::parse(&text);
+    let mut out = Vec::new();
+    let mut form = form.clone();
+    let mut got = Vec::new();
+    let mut missing = Vec::new();
+    // In the order of the label.
+    for (i, id, name) in [(0, "f-kcal", "kcal"), (3, "f-fat", "fat"), (2, "f-carbs", "carbs"), (4, "f-fibre", "fibre"), (1, "f-protein", "protein")] {
+        match found.per[i] {
+            Some(x) => {
+                let v = crate::html::field_num(r2(x), false);
+                got.push(if i == 0 { format!("{v} kcal") } else { format!("{name} {v}") });
+                out.push(Live::Value(id, v));
+            }
+            None => missing.push(name),
+        }
+    }
+    let mut relabel = false;
+    let unit = if found.ml { "ml" } else { "g" };
+    if !got.is_empty() && f(&form, "f-unit") != unit {
+        out.push(Live::Value("f-unit", unit.into()));
+        form.insert("f-unit".into(), unit.into());
+        relabel = true;
+    }
+    let mut portion_note = String::new();
+    if let Some(p) = found.portion {
+        let rows = (0..PN.len()).take_while(|i| form.contains_key(PN[*i])).count();
+        let known = (0..rows).any(|i| parse_num(&f(&form, PQ[i])) == Some(p));
+        if let Some(i) = (0..rows).find(|i| f(&form, PN[*i]).is_empty()).filter(|_| !known) {
+            out.push(Live::Value(PN[i], "portion".into()));
+            out.push(Live::Value(PQ[i], crate::html::field_num(r2(p), false)));
+            form.insert(PN[i].into(), "portion".into());
+            relabel = true;
+        }
+        portion_note = format!("; a portion is {} {unit}", crate::html::field_num(r2(p), false));
+    }
+    if relabel {
+        out.extend(unit_lives(&form));
+    }
+    let msg = if text.trim().is_empty() {
+        String::new()
+    } else if got.is_empty() {
+        "Nothing found yet: the text should hold lines such as “Énergie … kcal” and “Protéines … g”.".to_string()
+    } else {
+        let mut m = format!("Found per 100 {unit}: {}{portion_note}.", got.join(", "));
+        if !missing.is_empty() {
+            m.push_str(&format!(" Not found: {}.", missing.join(", ")));
+        }
+        m.push_str(" Check them against the label.");
+        m
+    };
+    out.push(Live::Html("f-pmsg", crate::html::esc(&msg)));
+    out
 }
 
 /// Ids of the portion rows of the food dialog (name, size, unit suffix).
@@ -795,6 +909,36 @@ mod tests {
     }
 
     #[test]
+    fn weight_moves_met_activities() {
+        let mut s = state();
+        // "Run" has a typed rate (700, no MET): it stays. A new activity with a MET follows the weight.
+        s.open(Dlg::Activity { id: None, then_log: false });
+        let lv = s.live(&form(&[("f-met", "8")]), "f-met");
+        assert!(lv.contains(&Live::Value("f-kph", "600".into())), "8 MET × 75 kg");
+        let lv = s.live(&form(&[("f-met", "8"), ("f-kph", "650")]), "f-kph");
+        assert!(lv.contains(&Live::Value("f-met", String::new())), "a rate of your own drops the MET");
+        s.save(&form(&[("f-name", "Cycling"), ("f-met", "8"), ("f-kph", "1"), ("f-dmin", "30")])).unwrap();
+        let bike = s.data.activities.iter().find(|a| a.name == "Cycling").unwrap().clone();
+        assert_eq!((bike.met, bike.kcal_per_hour), (8.0, 600.0));
+        let base = [("s-maint", ""), ("s-from", "01:00"), ("s-to", "09:00"), ("s-ratio", "0.65"), ("s-height", "178"), ("s-age", "35"), ("s-sex", "m"), ("s-daily", "1.375")];
+        let mut v = base.to_vec();
+        v.push(("s-weight", "70"));
+        s.save_settings(&form(&v)).unwrap();
+        assert_eq!(s.data.activity(&bike.id).unwrap().kcal_per_hour, 560.0);
+        assert_eq!(s.data.activity("run").unwrap().kcal_per_hour, 700.0);
+        assert!(s.toast.as_ref().unwrap().text.contains("1 activity"));
+        assert_eq!(s.data.settings.maintenance, 2260.0, "maintenance from the profile");
+        s.undo();
+        assert_eq!(s.data.activity(&bike.id).unwrap().kcal_per_hour, 600.0);
+        assert_eq!(s.data.settings.weight, 75.0);
+        let lv = s.live(&form(&v), "s-prof");
+        assert!(matches!(&lv[0], Live::Html("s-est", h) if h.contains("2,260") || h.contains("2260")));
+        let mut bad = base.to_vec();
+        bad.push(("s-weight", "7"));
+        assert!(s.save_settings(&form(&bad)).is_err());
+    }
+
+    #[test]
     fn new_activity_then_log() {
         let mut s = state();
         s.open(Dlg::Activity { id: None, then_log: true });
@@ -872,6 +1016,23 @@ mod tests {
     }
 
     #[test]
+    fn paste_a_label() {
+        let mut s = state();
+        s.open(Dlg::Food { id: None, prefill: None, then_log: false });
+        let mut fm = form(&[("f-unit", "g"), ("f-dqu", "g"), ("f-pn-0", ""), ("f-pq-0", ""), ("f-pn-1", ""), ("f-pq-1", "")]);
+        fm.insert("f-paste".into(), "Pour 100 ml | par verre (250 ml)\nÉnergie 190 kJ / 45 kcal\nGlucides 10,4 g\nProtéines 0,7 g".into());
+        let lv = s.live(&fm, "f-paste");
+        assert!(lv.contains(&Live::Value("f-kcal", "45".into())));
+        assert!(lv.contains(&Live::Value("f-carbs", "10.4".into())));
+        assert!(lv.contains(&Live::Value("f-unit", "ml".into())));
+        assert!(lv.contains(&Live::Value("f-pn-0", "portion".into())));
+        assert!(lv.contains(&Live::Value("f-pq-0", "250".into())));
+        assert!(lv.contains(&Live::Html("f-basis", "per 100 ml".into())));
+        let msg = lv.iter().find_map(|l| if let Live::Html("f-pmsg", m) = l { Some(m.clone()) } else { None }).unwrap();
+        assert!(msg.contains("45 kcal") && msg.contains("Not found: fat, fibre"), "{msg}");
+    }
+
+    #[test]
     fn fill_from_a_label() {
         let mut s = state();
         s.open(Dlg::Food { id: None, prefill: None, then_log: false });
@@ -895,7 +1056,7 @@ mod tests {
         s.save_settings(&form(&[("s-maint", "2400"), ("s-from", "00:30"), ("s-to", "08:30"), ("s-ratio", "0.6")])).unwrap();
         assert_eq!(s.data.settings.maintenance, 2400.0);
         assert_eq!(s.data.settings.sleep_from, 30);
-        assert_eq!(s.tables.settings.len(), 4);
+        assert_eq!(s.tables.settings.len(), SETTING_KEYS.len());
         // Pulling keeps changes not yet sent.
         s.pulled(Tables::default());
         assert_eq!(s.data.foods.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["rice"]);

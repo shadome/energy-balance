@@ -68,11 +68,32 @@ assert.strictEqual(ss.getSheetByName('archive').data[1][2], 'oatmeal');
 assert.ok(props.API_KEY && logs.some((l) => l.includes(props.API_KEY)));
 const starterFoods = ss.getSheetByName('foods').getLastRow() - 1;
 {
+  // Starter activities carry their MET; kcal per hour = MET × 75 kg until the weight is set in the app.
+  const a = ctx.doGet({ parameter: { key: props.API_KEY } }).tables.activities;
+  const run = a.find((x) => x.name === 'Running ~10 km/h');
+  assert.deepStrictEqual([run.met, run.kcal_per_hour], [9.8, 735]);
+  // A sheet whose activities were made with BODY_KG = 68 and no met column: untouched rows get their MET and the
+  // weight is kept; an edited rate stays as it is.
+  const ash = ss.getSheetByName('activities'), sset = ss.getSheetByName('settings');
+  ash.data = [['id', 'name', 'kcal_per_hour', 'default_min', 'pinned'], ['a1', 'Running ~10 km/h', 666, 45, ''], ['a2', 'Hiking', 408, 120, ''],
+    ['a3', 'Walking ~5 km/h', 238, 30, 'x'], ['a4', 'Badminton, training', 610, 90, 'x'], ['a5', 'My climbing', 500, 90, '']];
+  const keep = sset.data;
+  sset.data = keep.filter((r) => r[0] !== 'weight_kg');
+  ctx.setup();
+  const t = ctx.doGet({ parameter: { key: props.API_KEY } }).tables;
+  assert.deepStrictEqual(t.activities.map((x) => [x.id, x.met]), [['a1', 9.8], ['a2', 6], ['a3', 3.5], ['a4', ''], ['a5', '']]);
+  assert.strictEqual(t.settings.find((x) => x.key === 'weight_kg').value, '68');
+  ash.data.splice(1);
+  ctx.setup();
+  assert.strictEqual(ctx.doGet({ parameter: { key: props.API_KEY } }).tables.activities.find((x) => x.name === 'Hiking').kcal_per_hour, 408, 'starters at the set weight');
+}
+{
   // Every starter food is per 100 g or 100 ml, with portions; no meat, no drink without calories.
   const t = ctx.doGet({ parameter: { key: props.API_KEY } }).tables;
   assert.ok(t.foods.every((f) => f.unit === 'g' || f.unit === 'ml'));
   assert.ok(t.foods.every((f) => f.kcal > 10), 'no calorie-free food');
-  assert.ok(!t.foods.some((f) => /chicken|beef|ham|pork|coffee, black/i.test(f.name)));
+  assert.ok(!t.foods.some((f) => /chicken|beef|ham|pork|salmon|tuna|fish|coffee, black/i.test(f.name)), 'vegetarian, no zero-calorie drinks');
+  assert.ok(t.foods.some((f) => f.name === 'Tofu, firm'));
   assert.ok(t.foods.every((f) => t.portions.some((p) => p.food_id === f.id)), 'each food has a portion');
   const bag = t.foods.find((f) => f.name === 'Baguette');
   assert.strictEqual(bag.default_portion, 'piece');
@@ -94,16 +115,25 @@ const starterFoods = ss.getSheetByName('foods').getLastRow() - 1;
   fsh.data.push(row({ id: 'o4', name: 'Wine (12.5 cl glass)', unit: 'pc', kcal: 85, default_qty: 1 }));
   fsh.data.push(row({ id: 'o5', name: 'Apple', unit: 'pc', kcal: 80, default_qty: 1 })); // edited: kept
   fsh.data.push(row({ id: 'o6', name: 'My granola', unit: 'g', kcal: 450, default_qty: 50 }));
+  fsh.data.push(row({ id: 'o7', name: 'Salmon fillet, cooked', unit: 'g', kcal: 206, default_qty: 1, default_portion: 'fillet' }));
+  psh.data.push(psh.data[0].map((c) => ({ id: 'q7', food_id: 'o7', food: 'Salmon fillet, cooked', portion: 'fillet', size: 130 })[c]));
+  fsh.data.push(row({ id: 'o8', name: 'Porridge oats', unit: 'g', kcal: 372, default_qty: 1, default_portion: 'bowl' }));
+  psh.data.push(psh.data[0].map((c) => ({ id: 'q8', food_id: 'o8', food: 'Porridge oats', portion: 'bowl', size: 45 })[c]));
   ctx.setup();
-  const t = ctx.doGet({ parameter: { key: props.API_KEY } }).tables;
-  assert.deepStrictEqual(t.foods.map((f) => f.id), ['o1', 'o4', 'o5', 'o6']);
+  let t = ctx.doGet({ parameter: { key: props.API_KEY } }).tables;
+  const added = t.foods.filter((f) => !/^o\d$/.test(f.id)).map((f) => f.name);
+  assert.deepStrictEqual(added, ['Tofu, firm', 'Chickpeas, cooked'], 'new vegetarian starters added once');
+  t = { foods: t.foods.filter((f) => /^o\d$/.test(f.id)), portions: t.portions.filter((p) => /^o\d$/.test(p.food_id)) };
+  assert.deepStrictEqual(t.foods.map((f) => f.id), ['o1', 'o4', 'o5', 'o6', 'o8'], 'fish removed even with portions');
+  assert.deepStrictEqual(t.portions.filter((p) => p.food_id === 'o8').map((p) => p.size), [45], 'portions you set are kept');
   const banana = t.foods[0];
   assert.deepStrictEqual([banana.unit, banana.kcal, banana.default_portion, banana.pinned], ['g', 89, 'piece', 'x']);
   assert.deepStrictEqual([t.foods[1].name, t.foods[1].unit, t.foods[1].default_portion], ['Wine, red or white', 'ml', 'glass']);
   assert.deepStrictEqual([t.foods[2].unit, t.foods[2].kcal], ['pc', 80]);
-  assert.deepStrictEqual(t.portions.map((p) => [p.food_id, p.portion]), [['o1', 'piece'], ['o4', 'glass'], ['o4', 'bottle']]);
+  assert.deepStrictEqual(t.portions.filter((p) => p.food_id !== 'o8').map((p) => [p.food_id, p.portion]), [['o1', 'piece'], ['o4', 'glass'], ['o4', 'bottle']]);
+  const before = JSON.stringify(ctx.doGet({ parameter: { key: props.API_KEY } }).tables);
   ctx.setup(); // again: nothing changes
-  assert.strictEqual(ctx.doGet({ parameter: { key: props.API_KEY } }).tables.portions.length, 3);
+  assert.strictEqual(JSON.stringify(ctx.doGet({ parameter: { key: props.API_KEY } }).tables), before);
 }
 const starterActs = ss.getSheetByName('activities').getLastRow() - 1;
 assert.ok(starterFoods > 20 && starterActs > 5, 'starter lists written once');
@@ -116,8 +146,9 @@ let r = ctx.doGet({ parameter: { key: 'nope' } });
 assert.strictEqual(r.ok, false);
 r = ctx.doGet({ parameter: { key: K } });
 assert.strictEqual(r.ok, true);
-assert.strictEqual(r.tables.settings.length, 4);
+assert.strictEqual(r.tables.settings.length, 5);
 assert.strictEqual(r.tables.settings.find((s) => s.key === 'sleep_from').value, '01:00');
+assert.strictEqual(r.tables.settings.find((s) => s.key === 'maintenance_kcal').value, 'auto');
 
 const post = (ops) => ctx.doPost({ postData: { contents: JSON.stringify({ key: K, ops }) } });
 r = post([
@@ -140,7 +171,7 @@ assert.strictEqual(log[0].datetime, '2026-12-03T08:00:00');
 assert.ok(log[1].id.length > 10 && log[1].food === 'Apple');
 assert.strictEqual(r.tables.foods[0].barcode, '0049606042434', 'barcode keeps its leading zero');
 assert.strictEqual(r.tables.settings.find((s) => s.key === 'maintenance_kcal').value, '2400');
-assert.strictEqual(r.tables.settings.length, 4);
+assert.strictEqual(r.tables.settings.length, 5);
 assert.strictEqual(post([{ op: 'put', table: 'nope', row: { id: 'x' } }]).ok, false);
 r = post([{ op: 'put', table: 'portions', row: { id: 'p1', food_id: 'f1', food: 'Skyr', portion: '1', size: 150 } }]);
 assert.strictEqual(ctx.doGet({ parameter: { key: K } }).tables.portions[0].portion, '1', 'portion names stay text');

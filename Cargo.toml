@@ -19,7 +19,7 @@ web-sys = { version = "0.3", features = [
   "HtmlDialogElement", "HtmlVideoElement", "Event", "EventTarget", "Storage", "Navigator", "Crypto", "Request", "RequestInit", "Response", "Headers",
   "MediaDevices", "MediaStream", "MediaStreamTrack", "MediaStreamConstraints", "HtmlMediaElement",
   "console", "DomRect", "Node", "NodeList", "MouseEvent",
-  "HtmlImageElement", "HtmlCanvasElement", "CanvasRenderingContext2d", "File", "FileList", "Blob", "Url",
+  "HtmlTextAreaElement", "EventInit",
 ] }
 
 [profile.release]

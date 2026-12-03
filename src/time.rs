@@ -101,6 +101,21 @@ pub fn fmt_dt(t: Min) -> String {
     format!("{}T{}:00", fmt_date(t.div_euclid(DAY)), fmt_hm(t))
 }
 
+/// Times are picked in steps of a quarter of an hour.
+pub const STEP: Min = 15;
+
+/// The quarter hour at or before `t`.
+pub fn floor_step(t: Min) -> Min {
+    t - t.rem_euclid(STEP)
+}
+
+/// The clock time one step later (`dir` 1) or earlier (-1), on the quarter-hour grid, and how many days
+/// that crossed (+1 past midnight, -1 before it). An off-grid time first snaps to the grid: 08:10 → 08:15 or 08:00.
+pub fn step_hm(hm: Min, dir: i64) -> (Min, i64) {
+    let t = if dir > 0 { floor_step(hm) + STEP } else { floor_step(hm - 1) };
+    (t.rem_euclid(DAY), t.div_euclid(DAY))
+}
+
 /// The app day a moment belongs to.
 pub fn day_of(t: Min) -> i64 {
     (t - DAY_START).div_euclid(DAY)
@@ -139,6 +154,18 @@ pub fn weekday_short(i: usize) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quarter_hours() {
+        assert_eq!(floor_step(14 * 60 + 38), 14 * 60 + 30);
+        assert_eq!(floor_step(14 * 60 + 30), 14 * 60 + 30);
+        assert_eq!(step_hm(14 * 60 + 30, 1), (14 * 60 + 45, 0));
+        assert_eq!(step_hm(14 * 60 + 30, -1), (14 * 60 + 15, 0));
+        assert_eq!(step_hm(8 * 60 + 10, 1), (8 * 60 + 15, 0));
+        assert_eq!(step_hm(8 * 60 + 10, -1), (8 * 60, 0));
+        assert_eq!(step_hm(23 * 60 + 45, 1), (0, 1));
+        assert_eq!(step_hm(0, -1), (23 * 60 + 45, -1));
+    }
 
     #[test]
     fn civil_roundtrip() {

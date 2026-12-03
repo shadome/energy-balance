@@ -2,6 +2,7 @@
 // Apps Script API and canned Open Food Facts answers.
 // Run: ./build.sh && (python3 -m http.server 8765 &) && node tools/e2e.js [screenshot-dir]   (from the repository root)
 const { chromium, devices } = require('playwright');
+const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
 
@@ -65,7 +66,7 @@ function seed() {
   await page.clock.setFixedTime(new Date(NOW));
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  page.on('console', (m) => { if (m.type() === 'error' && !m.text().includes('ERR_INTERNET_DISCONNECTED')) errors.push(m.text()); });
+  page.on('console', (m) => { if (m.type() === 'error' && !m.text().includes('ERR_INTERNET_DISCONNECTED') && !m.text().includes('status of 401')) errors.push(m.text()); });
 
   const cors = { 'access-control-allow-origin': '*' };
   await page.route('https://script.google.com/**', async (route) => {
@@ -95,6 +96,46 @@ function seed() {
     ] }) }));
   await page.route('https://world.openfoodfacts.org/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: cors,
     body: JSON.stringify({ status: 1, product: { product_name: 'Nutella', brands: 'Ferrero', nutriments: { 'energy-kcal_100g': 539, proteins_100g: 6.3, carbohydrates_100g: 57.5, fat_100g: 30.9 } } }) }));
+
+  // A fake Claude API: checks what the phone sends and answers like the real API.
+  const claude = [];
+  await page.route('https://api.anthropic.com/**', async (route) => {
+    const req = route.request();
+    const allow = { ...cors, 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST' };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 200, headers: allow, body: '' });
+    const h = req.headers();
+    const body = JSON.parse(req.postData());
+    claude.push({ h, body });
+    if (h['x-api-key'] !== 'sk-ant-test') {
+      return route.fulfill({ status: 401, headers: allow, contentType: 'application/json',
+        body: JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } }) });
+    }
+    const answer = { readable: true, name: 'Soupe de lentilles', basis: '100g', kcal: 62, protein: 3.5, carbs: 8.1, fat: 1.2, fibre: 2.4, portion: 300, barcode: '' };
+    return route.fulfill({ status: 200, headers: allow, contentType: 'application/json', body: JSON.stringify({
+      id: 'msg_1', type: 'message', role: 'assistant', model: body.model,
+      content: [{ type: 'thinking', thinking: '', signature: 's' }, { type: 'text', text: JSON.stringify(answer) }],
+      stop_reason: 'end_turn', usage: { input_tokens: 2100, output_tokens: 450 } }) });
+  });
+  // A 3000×2250 photo full of fine detail, which compresses badly: the phone must still send ≤ 250 KB.
+  const photo = path.join(require('os').tmpdir(), 'eb-label-test.png');
+  {
+    const W = 3000, H = 2250, raw = Buffer.alloc((W * 3 + 1) * H);
+    let seed = 7;
+    for (let y = 0; y < H; y++) {
+      raw[y * (W * 3 + 1)] = 0;
+      for (let x = 0; x < W * 3; x++) { seed = (seed * 1103515245 + 12345) & 0x7fffffff; raw[y * (W * 3 + 1) + 1 + x] = ((x >> 4) ^ (y >> 3)) & 1 ? seed >> 23 : 255; }
+    }
+    const zlib = require('zlib');
+    const crcT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+    const crc = (b) => { let c = 0xffffffff; for (const x of b) c = crcT[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+    const chunk = (t, d) => { const l = Buffer.alloc(4); l.writeUInt32BE(d.length); const td = Buffer.concat([Buffer.from(t), d]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([l, td, c]); };
+    const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(W, 0); ihdr.writeUInt32BE(H, 4); ihdr[8] = 8; ihdr[9] = 2;
+    fs.writeFileSync(photo, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw, { level: 1 })), chunk('IEND', Buffer.alloc(0))]));
+  }
+  const pickPhoto = async (sel) => {
+    const [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click(sel)]);
+    await fc.setFiles(photo);
+  };
 
   const shot = async (name) => { if (shots) await page.screenshot({ path: path.join(shots, name + '.png'), fullPage: true }); };
   const text = (sel) => page.locator(sel).first().textContent();
@@ -227,6 +268,65 @@ function seed() {
   await page.click('#dlg .scanbox ~ .fg button');
   await page.waitForSelector('.toast');
   assert.ok((await text('.toast')).includes('Skyr'));
+
+  // A GS1 QR code link carries the same product number: the known food is logged at once.
+  await page.click('[data-a=scan-log]');
+  await page.fill('#f-code', 'https://id.gs1.org/01/03017624010701/10/AB12');
+  await page.click('#dlg .scanbox ~ .fg button');
+  await page.waitForFunction(() => (document.querySelector('.toast') || {}).textContent?.includes('Nutella'));
+
+  // 11b. Label photo: needs a key first, then fills the food form from Claude's answer.
+  await page.click('[data-a=scan-log]');
+  await page.click('#dlg [data-a=label-photo]');
+  assert.ok((await text('#scanmsg')).includes('Claude API key'), 'asks for a key');
+  await page.click('#dlg [data-a=close]');
+  await page.click('[data-a=tab][data-v=settings]');
+  await page.fill('#a-key', 'sk-ant-test');
+  await page.selectOption('#a-model', 'claude-haiku-5-5');
+  await page.click('form[data-f=ai] button.primary');
+  await page.selectOption('#a-model', 'claude-opus-5-5');
+  await page.click('form[data-f=ai] button.primary');
+  await page.click('[data-a=tab][data-v=day]');
+  await page.click('[data-a=scan-log]');
+  await pickPhoto('#dlg [data-a=label-photo]');
+  await page.waitForFunction(() => document.querySelector('#f-name') && document.querySelector('#f-name').value === 'Soupe de lentilles', null, { timeout: 20000 });
+  assert.strictEqual(await page.inputValue('#f-unit'), 'g');
+  assert.strictEqual(await page.inputValue('#f-dq'), '300');
+  assert.strictEqual(await page.inputValue('#f-kcal'), '62');
+  const note = await text('#offres');
+  assert.ok(note.includes('Read by Claude Opus 5.5') && note.includes('KB sent'), note);
+  const sent = claude[claude.length - 1];
+  assert.strictEqual(sent.h['anthropic-dangerous-direct-browser-access'], 'true');
+  assert.ok(sent.h['anthropic-version'] && sent.h['anthropic-beta'].startsWith('server-side-fallback'));
+  assert.strictEqual(sent.body.model, 'claude-opus-5-5');
+  const img = sent.body.messages[0].content[0].source;
+  const kb = (img.data.length * 3) / 4 / 1024;
+  assert.ok(kb <= 250000 / 1024 + 1, `photo sent is ${kb.toFixed(0)} KB`);
+  assert.ok(/^image\/(webp|jpeg)$/.test(img.media_type));
+  console.log(`label photo: 3000×2250 PNG of ${(fs.statSync(photo).size / 1048576).toFixed(1)} MB sent as ${kb.toFixed(0)} KB ${img.media_type}`);
+  await shot('11b-label-read');
+  await page.click('#dlg button.primary');
+  await page.waitForFunction(() => document.querySelector('.sync').textContent.includes('✓'));
+  assert.ok(db.food_log.some((x) => x.food === 'Soupe de lentilles' && x.quantity === 300 && Math.abs(x.kcal - 186) < 0.01));
+  // In the food form itself, a photo fills the fields in place.
+  await page.click('[data-a=tab][data-v=foods]');
+  await page.click('[data-a=new-food]');
+  await pickPhoto('#dlg [data-a=label-photo]');
+  await page.waitForFunction(() => document.querySelector('#f-name').value === 'Soupe de lentilles', null, { timeout: 20000 });
+  assert.strictEqual(await page.inputValue('#f-fibre'), '2.4');
+  await page.click('#dlg [data-a=close]');
+  // A wrong key is explained.
+  await page.click('[data-a=tab][data-v=settings]');
+  await page.fill('#a-key', 'sk-ant-wrong');
+  await page.click('form[data-f=ai] button.primary');
+  await page.click('[data-a=tab][data-v=foods]');
+  await page.click('[data-a=new-food]');
+  await pickPhoto('#dlg [data-a=label-photo]');
+  await page.waitForFunction(() => document.querySelector('#offres').textContent.includes('key was refused'), null, { timeout: 20000 });
+  await page.click('#dlg [data-a=close]');
+  await page.click('[data-a=tab][data-v=settings]');
+  await page.fill('#a-key', 'sk-ant-test');
+  await page.click('form[data-f=ai] button.primary');
 
   // 12. Settings change reaches the sheet.
   await page.click('[data-a=tab][data-v=settings]');

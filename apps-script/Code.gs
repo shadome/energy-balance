@@ -66,14 +66,18 @@ const STARTER_FOODS = [
   ['Wine (12.5 cl glass)', 'pc', 85, 0.1, 2.6, 0, 0, 1, ''],
 ];
 // [name, MET (total energy as a multiple of resting), usual minutes, pinned]
+// METs from the Compendium of Physical Activities (Ainsworth et al., 2011; 2024 update). kcal per hour = MET × BODY_KG,
+// written once by setup(). They are averages for the effort named: a heart-rate watch gives better per-session figures.
 const STARTER_ACTIVITIES = [
-  ['Badminton (training)', 7, 90, 'x'],
-  ['Badminton (coaching)', 4, 120, ''],
+  ['Badminton, training', 7, 90, 'x'],
+  ['Badminton, coaching', 4, 120, ''],
   ['Running ~10 km/h', 9.8, 45, ''],
-  ['Cycling ~18 km/h', 6.8, 30, ''],
+  ['Cycling 16-19 km/h, easy', 6.8, 30, ''],
+  ['Cycling 19-22 km/h, moderate', 8, 30, ''],
   ['Walking ~5 km/h', 3.5, 30, 'x'],
   ['Strength training', 5, 60, ''],
-  ['Swimming, moderate', 5.8, 45, ''],
+  ['Swimming crawl, slow', 5.8, 45, ''],
+  ['Swimming crawl, fast', 9.8, 45, ''],
   ['Hiking', 6, 120, ''],
   ['Yoga / stretching', 2.5, 30, ''],
 ];

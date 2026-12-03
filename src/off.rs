@@ -1,17 +1,60 @@
 //! Open Food Facts: product by barcode and search by name. Values are per 100 g.
+//! Also: the product number inside a scanned barcode or QR code.
 
-use crate::model::Nutr;
+use crate::model::{Nutr, Unit};
 use serde_json::Value;
 
 pub const PRODUCT_URL: &str = "https://world.openfoodfacts.org/api/v2/product/";
 pub const SEARCH_URL: &str = "https://search.openfoodfacts.org/search";
 const FIELDS: &str = "code,product_name,brands,nutriments";
 
-#[derive(Clone, Debug, PartialEq)]
+/// A food found elsewhere (Open Food Facts, or a label photo), used to fill the food form.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct OffItem {
     pub code: String,
     pub name: String,
+    /// Values per 100 g, per 100 ml, or per piece.
     pub per: Nutr,
+    pub unit: Unit,
+    /// Usual quantity, when known (0 otherwise).
+    pub qty: f64,
+}
+
+/// The product number (GTIN) in what a camera read or a person typed: a plain EAN/UPC barcode,
+/// a GS1 Digital Link QR code (…/01/<GTIN>…), or a GS1 element string ((01)<GTIN>…).
+/// None when there is no product number in it, as in most marketing QR codes.
+pub fn gtin_from_scan(raw: &str) -> Option<String> {
+    let mut t = raw.trim().trim_start_matches(|c: char| c.is_control());
+    // A symbology identifier such as "]d2" or "]Q3" may come first.
+    if t.starts_with(']') && t.len() >= 3 {
+        t = t.get(3..).unwrap_or("");
+    }
+    let t = t.trim_start_matches(|c: char| c.is_control());
+    let digits_ok = |d: &str| matches!(d.len(), 8 | 12 | 13 | 14) && d.bytes().all(|b| b.is_ascii_digit());
+    let norm = |d: &str| -> String {
+        // A 14-digit GTIN with a leading 0 is the 13-digit EAN that Open Food Facts uses.
+        if d.len() == 14 && d.starts_with('0') { d[1..].to_string() } else { d.to_string() }
+    };
+    let plain: String = t.chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
+    if digits_ok(&plain) {
+        return Some(norm(&plain));
+    }
+    // GS1 Digital Link: https://example.com/01/03017624010701/10/ABC?…
+    if let Some(i) = t.find("/01/") {
+        let d: String = t[i + 4..].chars().take_while(|c| c.is_ascii_digit()).collect();
+        if digits_ok(&d) {
+            return Some(norm(&d));
+        }
+    }
+    // GS1 element string, with or without brackets: (01)03017624010701(17)… or 0103017624010701…
+    let e = t.strip_prefix("(01)").or_else(|| t.strip_prefix("01"));
+    if let Some(rest) = e {
+        let d: String = rest.chars().take(14).collect();
+        if d.len() == 14 && digits_ok(&d) {
+            return Some(norm(&d));
+        }
+    }
+    None
 }
 
 pub fn product_url(code: &str) -> String {
@@ -65,6 +108,8 @@ fn item(p: &Value) -> Option<OffItem> {
             fat: f(n, "fat_100g").unwrap_or(0.0),
             fibre: f(n, "fiber_100g").unwrap_or(0.0),
         },
+        unit: Unit::G,
+        qty: 0.0,
     })
 }
 
@@ -109,5 +154,20 @@ mod tests {
         assert!((r[1].per.kcal - 100.0).abs() < 1e-9);
         assert_eq!(r[1].per.fibre, 3.0);
         assert_eq!(search_url("pain de mie"), format!("{SEARCH_URL}?q=pain+de+mie&page_size=20&fields={FIELDS}"));
+    }
+
+    #[test]
+    fn product_numbers_in_scans() {
+        assert_eq!(gtin_from_scan("3017624010701").as_deref(), Some("3017624010701"));
+        assert_eq!(gtin_from_scan(" 3017 6240-10701 ").as_deref(), Some("3017624010701"));
+        assert_eq!(gtin_from_scan("96385074").as_deref(), Some("96385074"));
+        assert_eq!(gtin_from_scan("https://id.gs1.org/01/03017624010701").as_deref(), Some("3017624010701"));
+        assert_eq!(gtin_from_scan("https://brand.example/01/03017624010701/10/AB12?17=271231").as_deref(), Some("3017624010701"));
+        assert_eq!(gtin_from_scan("(01)03017624010701(17)271231").as_deref(), Some("3017624010701"));
+        assert_eq!(gtin_from_scan("]d20103017624010701172712311012AB").as_deref(), Some("3017624010701"));
+        assert_eq!(gtin_from_scan("\u{1d}0103017624010701").as_deref(), Some("3017624010701"));
+        assert_eq!(gtin_from_scan("https://www.example.com/promo"), None);
+        assert_eq!(gtin_from_scan("12345"), None);
+        assert_eq!(gtin_from_scan(""), None);
     }
 }

@@ -68,6 +68,9 @@ pub struct State {
     pub outbox: Vec<Op>,
     pub url: String,
     pub key: String,
+    /// Claude API key and model for reading label photos; kept on this phone only.
+    pub ai_key: String,
+    pub ai_model: String,
     pub tab: Tab,
     pub day: i64,
     pub month: (i64, u32),
@@ -123,6 +126,8 @@ impl State {
             outbox: Vec::new(),
             url: String::new(),
             key: String::new(),
+            ai_key: String::new(),
+            ai_model: crate::label::DEFAULT_MODEL.into(),
             tab: Tab::Day,
             day,
             month: (y, m),
@@ -388,21 +393,7 @@ impl State {
 
     /// Fills the open food dialog from an Open Food Facts result.
     pub fn off_fill(&self, i: usize) -> Vec<Live> {
-        let Some(it) = self.off.get(i) else { return Vec::new() };
-        let mut v = vec![
-            Live::Value("f-name", it.name.clone()),
-            Live::Value("f-unit", "g".into()),
-            Live::Html("f-basis", "per 100 g".into()),
-            Live::Html("f-dqu", "g".into()),
-        ];
-        let keys: [&'static str; 5] = ["f-kcal", "f-protein", "f-carbs", "f-fat", "f-fibre"];
-        for (i, k) in keys.iter().enumerate() {
-            v.push(Live::Value(k, crate::html::field_num(r2(it.per.get(i)), false)));
-        }
-        if !it.code.is_empty() {
-            v.push(Live::Value("f-barcode", it.code.clone()));
-        }
-        v
+        self.off.get(i).map(item_fill).unwrap_or_default()
     }
 
     /// Saves the open dialog. Ok(true) closes it.
@@ -597,6 +588,29 @@ impl State {
     pub fn summary(&self, day: i64) -> energy::DaySummary {
         energy::summarize(&self.data, day, self.now)
     }
+}
+
+/// Form updates that fill the food dialog with a found food. An empty name or barcode leaves the field as it is.
+pub fn item_fill(it: &OffItem) -> Vec<Live> {
+    let mut v = vec![
+        Live::Value("f-unit", it.unit.code().into()),
+        Live::Html("f-basis", format!("per {}", it.unit.basis())),
+        Live::Html("f-dqu", it.unit.code().into()),
+    ];
+    if !it.name.is_empty() {
+        v.push(Live::Value("f-name", it.name.clone()));
+    }
+    if it.qty > 0.0 {
+        v.push(Live::Value("f-dq", crate::html::field_num(r2(it.qty), false)));
+    }
+    let keys: [&'static str; 5] = ["f-kcal", "f-protein", "f-carbs", "f-fat", "f-fibre"];
+    for (i, k) in keys.iter().enumerate() {
+        v.push(Live::Value(k, crate::html::field_num(r2(it.per.get(i)), false)));
+    }
+    if !it.code.is_empty() {
+        v.push(Live::Value("f-barcode", it.code.clone()));
+    }
+    v
 }
 
 #[cfg(test)]

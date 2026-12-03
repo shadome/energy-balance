@@ -13,7 +13,7 @@ A dense, one-hand food and sport log for Android, with a day chart of energy **e
 The app talks to your spreadsheet through a small Apps Script web app, [`apps-script/Code.gs`](apps-script/Code.gs).
 
 1. Open the spreadsheet that held the old food log, then **Extensions → Apps Script**.
-2. Replace the script's code with the contents of `apps-script/Code.gs`. Set `BODY_KG` near the top to your weight (it only sets the starter activities' kcal/hour), then save.
+2. Replace the script's code with the contents of `apps-script/Code.gs`. Set `BODY_KG` near the top to your weight, then save. The starter activities' kcal/hour are computed once from it (MET × kg): after `setup`, changing your weight means editing those rates in the Sport tab or the sheet.
 3. Pick `setup` in the function list and press **Run**. Google asks for permission: choose your account, then **Advanced → Go to … (unsafe)** and **Allow**. The warning is shown for any script you add yourself. The only permission asked is to *view and manage spreadsheets that this application has been installed in*: the script's first line, `@OnlyCurrentDoc`, limits it to this one spreadsheet. It sends nothing anywhere else. You can withdraw it at any time in your Google account (Security → Third-party apps with account access). `setup`:
    - renames the old log tab (columns `id, datetime, food, quantity`) to **archive**, without changing it;
    - creates the tabs `foods`, `activities`, `food_log`, `sport_log` and `settings`;
@@ -32,7 +32,8 @@ The key is what protects the sheet: anyone who has both the URL and the key can 
 - **Day**: what you ate and burnt for the day. A day runs from 04:00 to 04:00, so a midnight snack belongs to the evening before. Swipe your finger over the chart to read values at any time.
   - **One tap on a food** logs its usual quantity now. The bar that pops up offers **Edit** (quantity, time) and **Undo**.
   - **Search** finds any food of your list. If nothing matches, you can log a **one-off** (name and totals, optionally kept as a food) or create a **new food**.
-  - **Scan** reads a barcode with the camera. A food you already have is logged at once. An unknown one is looked up on Open Food Facts, and the form opens pre-filled.
+  - **Scan** reads a barcode, or a QR code that carries the product number (GS1 Digital Link), with the camera. A food you already have is logged at once. An unknown one is looked up on Open Food Facts, and the form opens pre-filled.
+  - **Label photo** (in Scan and in the food form): photograph the nutrition table and Claude fills the form (name, per 100 g or 100 ml values, portion size). This is optional and needs your own Claude API key, see below.
   - **Sport**: a tap on an activity asks for the duration and the start. The start follows *now − duration* until you change it. Kcal follows the activity's rate until you change it. **Ad hoc** is for one-time activities.
   - Tap any logged row to change or delete it.
 - **Month**: each day shows its balance (eaten − burnt), the kcal eaten and the sport time. The coloured bar shows a surplus (blue) or a deficit (orange), and is full at 1000 kcal. Tap a day to open it.
@@ -43,6 +44,14 @@ The key is what protects the sheet: anyone who has both the URL and the key can 
 - **Maintenance** is what you burn on a day without sport (default 2200 kcal). It is spread over the day so that an hour asleep (01:00–09:00 by default) burns 0.65× an hour awake. The day adds up to exactly the maintenance figure.
 - **Sport** kcal are the *total* burnt during the session, basal included, as given by kcal/hour tables. Only the part above your basal rate for that time is added, spread over the session. The day view shows that part as "+N net".
 - For today, burnt is shown *so far* (solid line) and projected to 04:00 (dashed line). The balance uses the burnt-so-far figure.
+
+### Label photos (optional, Claude API)
+For products that Open Food Facts doesn't know. In ⚙ → *Label photos*, paste a Claude API key and pick a model.
+- Get a key at [console.anthropic.com](https://console.anthropic.com). It is billed per use, separately from any Claude subscription. Set a monthly spend limit there.
+- The key stays on the phone (like the sheet key). The photo goes straight from the phone to Anthropic's API; nothing passes through the sheet.
+- Before sending, the phone shrinks the photo to at most 1280 px on its long side, in greyscale, as WebP, and never more than 250 KB. A typical label photo goes out at 30–100 KB.
+- After each read, the form shows the tokens used and the estimated cost. With Claude Opus 5.5 (the default), a read costs about 2 ¢. With Claude Sonnet 5.5 it's about half that, and with Claude Haiku 5.5 well under 0.1 ¢.
+- Always check the values against the label before saving.
 
 ### Offline
 Everything you add is shown and kept on the phone at once, then sent to the sheet in the background. Changes made without signal wait (the top-right badge shows "N unsent") and go out when the connection is back. Edits made directly in the sheet are fetched when the app is opened, or with the badge / **Sync now**.
@@ -66,7 +75,8 @@ Each log row keeps its own kcal and macros, copied when it was logged, so editin
 | `src/` | The app, in Rust compiled to WebAssembly. `web.rs` is the only browser-specific part; everything else is plain Rust with unit tests. |
 | `src/time.rs`, `model.rs`, `energy.rs` | Dates and the 04:00 day, the sheet rows, the energy curves |
 | `src/state.rs`, `view.rs`, `chart.rs` | What the app can do, the screens as HTML, the SVG day chart |
-| `src/off.rs` | Open Food Facts search and barcode lookup |
+| `src/off.rs` | Open Food Facts search and barcode lookup; product numbers in QR codes |
+| `src/label.rs` | Label photos: the Claude API request, its answer and cost |
 | `web/` | Sources of the page shell, stylesheet, service worker and manifest |
 | `icons/`, `fonts/` | App icons and fonts, served as they are |
 | `apps-script/Code.gs` | The Google Sheets backend |

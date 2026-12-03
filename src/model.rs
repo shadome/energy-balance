@@ -63,8 +63,9 @@ fn obj(v: Value) -> Row {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Unit {
+    #[default]
     G,
     Ml,
     Pc,

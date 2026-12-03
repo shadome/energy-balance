@@ -1,8 +1,10 @@
 //! The browser side: draws the state into the page, turns clicks and typing into state changes,
-//! keeps a copy in localStorage, talks to the sheet and to Open Food Facts, and runs the camera.
+//! keeps a copy in localStorage, talks to the sheet and to Open Food Facts, runs the camera, and
+//! sends label photos to the Claude API when a key is set.
 
 use crate::chart;
 use crate::html::{kc, signed};
+use crate::label;
 use crate::model::{Op, Tables};
 use crate::off::{self, OffItem};
 use crate::state::{Dlg, Form, Live, State, Tab};
@@ -26,6 +28,7 @@ const K_CFG: &str = "eb.cfg";
 const K_TABLES: &str = "eb.tables";
 const K_OUTBOX: &str = "eb.outbox";
 const K_SYNC: &str = "eb.lastsync";
+const K_AI: &str = "eb.ai";
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
     ST.with(|s| f(s.borrow_mut().as_mut().expect("state not ready")))
@@ -352,10 +355,14 @@ async fn scan() {
         scan_msg("This browser cannot read barcodes: type the code below.");
         return;
     }
-    let opts = js_sys::Object::new();
-    let formats = js_sys::Array::of4(&"ean_13".into(), &"ean_8".into(), &"upc_a".into(), &"upc_e".into());
-    let _ = js_sys::Reflect::set(&opts, &"formats".into(), &formats);
-    let Ok(det) = BarcodeDetector::new(&opts) else {
+    let detector = |names: &[&str]| {
+        let opts = js_sys::Object::new();
+        let formats: js_sys::Array = names.iter().map(|n| JsValue::from_str(n)).collect();
+        let _ = js_sys::Reflect::set(&opts, &"formats".into(), &formats);
+        BarcodeDetector::new(&opts)
+    };
+    let barcodes = ["ean_13", "ean_8", "upc_a", "upc_e"];
+    let Ok(det) = detector(&[&barcodes[..], &["qr_code", "data_matrix"]].concat()).or_else(|_| detector(&barcodes)) else {
         scan_msg("Barcode reading is not available: type the code below.");
         return;
     };
@@ -388,7 +395,7 @@ async fn scan() {
     if let Ok(p) = video.play() {
         let _ = JsFuture::from(p).await;
     }
-    scan_msg("Point the camera at the barcode.");
+    scan_msg("Point the camera at the barcode or QR code.");
     loop {
         sleep(200).await;
         if SCAN_GEN.with(|g| g.get()) != gen {
@@ -397,10 +404,13 @@ async fn scan() {
         if let Ok(found) = JsFuture::from(det.detect(&video)).await {
             let arr: js_sys::Array = found.unchecked_into();
             if arr.length() > 0 {
-                if let Some(code) = js_sys::Reflect::get(&arr.get(0), &"rawValue".into()).ok().and_then(|v| v.as_string()) {
-                    stop_scan();
-                    found_code(code).await;
-                    return;
+                if let Some(raw) = js_sys::Reflect::get(&arr.get(0), &"rawValue".into()).ok().and_then(|v| v.as_string()) {
+                    if off::gtin_from_scan(&raw).is_some() {
+                        stop_scan();
+                        found_code(raw).await;
+                        return;
+                    }
+                    scan_msg("That code holds no product number: try the barcode, or a photo of the nutrition table.");
                 }
             }
         }
@@ -408,12 +418,11 @@ async fn scan() {
 }
 
 /// A barcode from the camera or typed: log/edit the known food, or prefill a new one from Open Food Facts.
-async fn found_code(code: String) {
-    let code: String = code.chars().filter(|c| c.is_ascii_digit()).collect();
-    if code.is_empty() {
-        scan_msg("That is not a barcode.");
+async fn found_code(raw: String) {
+    let Some(code) = off::gtin_from_scan(&raw) else {
+        scan_msg("No product number in that: type the 8 to 13 digits under the barcode.");
         return;
-    }
+    };
     let then_log = with(|s| matches!(s.dlg, Some(Dlg::Scan { then_log: true })));
     if let Some(id) = with(|s| s.food_by_barcode(&code).map(|f| f.id.clone())) {
         if then_log {
@@ -432,7 +441,7 @@ async fn found_code(code: String) {
         Err(_) => None,
     };
     let found = item.is_some();
-    let prefill = item.unwrap_or(OffItem { code: code.clone(), name: String::new(), per: Default::default() });
+    let prefill = item.unwrap_or(OffItem { code: code.clone(), ..Default::default() });
     with(|s| {
         s.open(Dlg::Food { id: None, prefill: Some(prefill), then_log });
         if !found {
@@ -440,6 +449,113 @@ async fn found_code(code: String) {
         }
     });
     open_dialog();
+}
+
+// ---------------------------------------------------------------- Label photos (Claude API)
+
+/// A progress or error line in whichever dialog asked for the photo.
+fn photo_msg(t: &str) {
+    if with(|s| matches!(s.dlg, Some(Dlg::Scan { .. }))) {
+        scan_msg(t);
+    } else {
+        with(|s| {
+            s.off.clear();
+            s.off_msg = t.to_string();
+        });
+        set_html("offres", &with(|s| view::off_results(s)));
+    }
+}
+
+/// Shrinks the photo: at most `label::MAX_SIDE` pixels on its long side, in greyscale, as WebP (or JPEG
+/// where WebP cannot be encoded), lowering quality then size until it fits in `label::MAX_BYTES`.
+/// Returns (media type, base64 data, size in bytes).
+async fn shrink(file: &web_sys::File) -> Result<(String, String, usize), String> {
+    let url = web_sys::Url::create_object_url_with_blob(file).map_err(|_| "cannot open the photo")?;
+    let img = web_sys::HtmlImageElement::new().map_err(|_| "cannot open the photo")?;
+    img.set_src(&url);
+    let decoded = JsFuture::from(img.decode()).await;
+    let _ = web_sys::Url::revoke_object_url(&url);
+    decoded.map_err(|_| "this file is not a photo the browser can read")?;
+    let (w, h) = (img.natural_width() as f64, img.natural_height() as f64);
+    if w < 1.0 || h < 1.0 {
+        return Err("empty photo".into());
+    }
+    let canvas: web_sys::HtmlCanvasElement = doc().create_element("canvas").map_err(|_| "canvas")?.unchecked_into();
+    let mut side = label::MAX_SIDE as f64;
+    let mut best = None;
+    for _ in 0..4 {
+        let k = (side / w.max(h)).min(1.0);
+        let (cw, ch) = ((w * k).round().max(1.0), (h * k).round().max(1.0));
+        canvas.set_width(cw as u32);
+        canvas.set_height(ch as u32);
+        let ctx: web_sys::CanvasRenderingContext2d =
+            canvas.get_context("2d").ok().flatten().ok_or("canvas")?.unchecked_into();
+        ctx.set_filter("grayscale(1)");
+        ctx.draw_image_with_html_image_element_and_dw_and_dh(&img, 0.0, 0.0, cw, ch).map_err(|_| "cannot draw the photo")?;
+        for q in [0.8, 0.6] {
+            let mut url = canvas.to_data_url_with_type_and_encoder_options("image/webp", &JsValue::from_f64(q)).unwrap_or_default();
+            if !url.starts_with("data:image/webp") {
+                url = canvas.to_data_url_with_type_and_encoder_options("image/jpeg", &JsValue::from_f64(q)).unwrap_or_default();
+            }
+            let Some((head, data)) = url.split_once(',') else { continue };
+            let media = head.trim_start_matches("data:").trim_end_matches(";base64").to_string();
+            let bytes = data.len() / 4 * 3;
+            let fits = bytes <= label::MAX_BYTES;
+            best = Some((media, data.to_string(), bytes));
+            if fits {
+                return Ok(best.unwrap());
+            }
+        }
+        side *= 0.8;
+    }
+    best.ok_or_else(|| "cannot encode the photo".into())
+}
+
+async fn read_label(file: web_sys::File) {
+    let (key, model) = with(|s| (s.ai_key.clone(), s.ai_model.clone()));
+    photo_msg("Shrinking the photo…");
+    let (media, data, bytes) = match shrink(&file).await {
+        Ok(x) => x,
+        Err(e) => return photo_msg(&format!("Could not use the photo: {e}.")),
+    };
+    photo_msg(&format!("Sending {} KB to Claude…", (bytes + 512) / 1024));
+    let init = web_sys::RequestInit::new();
+    init.set_method("POST");
+    init.set_body(&JsValue::from_str(&label::request_body(&model, &media, &data)));
+    let Ok(h) = web_sys::Headers::new() else { return };
+    let _ = h.set("x-api-key", &key);
+    for (k, v) in label::headers(&model) {
+        let _ = h.set(k, v);
+    }
+    init.set_headers(&h);
+    let reply = async {
+        let resp: web_sys::Response = JsFuture::from(win().fetch_with_str_and_init(label::API_URL, &init))
+            .await
+            .map_err(|_| "could not reach the Claude API (offline?)".to_string())?
+            .unchecked_into();
+        let text = JsFuture::from(resp.text().map_err(|_| "unreadable reply")?).await.map_err(|_| "unreadable reply")?;
+        label::parse_response(resp.status(), &text.as_string().unwrap_or_default())
+    }
+    .await;
+    let (item, used) = match reply {
+        Ok(x) => x,
+        Err(e) => return photo_msg(&format!("Label not read: {e}.")),
+    };
+    let note = format!("Read by {} ({} KB sent). Check the values against the label.", used.describe(), (bytes + 512) / 1024);
+    match with(|s| s.dlg.clone()) {
+        Some(Dlg::Scan { then_log }) => {
+            with(|s| {
+                s.open(Dlg::Food { id: None, prefill: Some(item), then_log });
+                s.off_msg = note;
+            });
+            open_dialog();
+        }
+        Some(Dlg::Food { .. }) => {
+            apply_live(crate::state::item_fill(&item));
+            photo_msg(&note);
+        }
+        _ => {}
+    }
 }
 
 // ---------------------------------------------------------------- Events
@@ -550,7 +666,7 @@ fn on_click(e: web_sys::Event) {
                 "new-food" => Dlg::Food { id: None, prefill: None, then_log: false },
                 "new-food-log" => Dlg::Food {
                     id: None,
-                    prefill: Some(OffItem { code: String::new(), name: v, per: Default::default() }),
+                    prefill: Some(OffItem { name: v, ..Default::default() }),
                     then_log: true,
                 },
                 "edit-food" => Dlg::Food { id: Some(id), prefill: None, then_log: false },
@@ -583,6 +699,17 @@ fn on_click(e: web_sys::Event) {
         "off-search" => {
             let q = el("f-name").and_then(|e| e.dyn_into::<HtmlInputElement>().ok()).map(|i| i.value()).unwrap_or_default();
             spawn_local(off_search(q));
+        }
+        "label-photo" => {
+            if with(|s| s.ai_key.is_empty()) {
+                photo_msg("To read label photos, add a Claude API key in ⚙ (Label photos).");
+            } else if let Some(i) = el("labelpic").and_then(|e| e.dyn_into::<HtmlInputElement>().ok()) {
+                stop_scan(); // the phone's camera app needs the camera
+                scan_msg("Take the photo with the nutrition table filling the frame.");
+                i.set_value("");
+                // Opened once this click handler has returned: the picker's own click would re-enter it.
+                set_timeout(0, move || i.click());
+            }
         }
         "off-pick" => {
             if let Ok(i) = v.parse::<usize>() {
@@ -645,6 +772,17 @@ fn on_submit(e: web_sys::Event) {
                 let _ = win().alert_with_message(&msg);
             }
         },
+        "ai" => {
+            with(|s| {
+                s.ai_key = values.get("a-key").cloned().unwrap_or_default().trim().to_string();
+                s.ai_model = values.get("a-model").cloned().unwrap_or_else(|| label::DEFAULT_MODEL.into());
+            });
+            put(K_AI, &with(|s| json!({ "key": s.ai_key, "model": s.ai_model })));
+            if let Some(a) = doc().active_element().and_then(|a| a.dyn_into::<HtmlElement>().ok()) {
+                let _ = a.blur();
+            }
+            render();
+        }
         "cfg" => {
             with(|s| {
                 s.url = values.get("c-url").cloned().unwrap_or_default().trim().to_string();
@@ -757,6 +895,12 @@ pub fn start() {
         st.url = c.get("url").and_then(Value::as_str).unwrap_or("").to_string();
         st.key = c.get("key").and_then(Value::as_str).unwrap_or("").to_string();
     }
+    if let Some(a) = load(K_AI) {
+        st.ai_key = a.get("key").and_then(Value::as_str).unwrap_or("").to_string();
+        if let Some(m) = a.get("model").and_then(Value::as_str).filter(|m| label::MODELS.iter().any(|x| x.0 == *m)) {
+            st.ai_model = m.to_string();
+        }
+    }
     st.outbox = load(K_OUTBOX).and_then(|v| v.as_array().map(|a| a.iter().filter_map(Op::from_json).collect())).unwrap_or_default();
     st.last_sync = load(K_SYNC).and_then(|v| v.as_i64());
     let tables = load(K_TABLES).map(|v| Tables::from_json(&v)).unwrap_or_default();
@@ -771,6 +915,14 @@ pub fn start() {
     listen(&d, "click", on_click);
     listen(&d, "submit", on_submit);
     listen(&d, "input", on_input);
+    listen(&d, "change", |e| {
+        let Some(i) = e.target().and_then(|t| t.dyn_into::<HtmlInputElement>().ok()) else { return };
+        if i.id() == "labelpic" {
+            if let Some(f) = i.files().and_then(|l| l.get(0)) {
+                spawn_local(read_label(f));
+            }
+        }
+    });
     listen(&d, "pointerdown", on_pointer);
     listen(&d, "pointermove", on_pointer);
     if let Some(dlg) = dialog_el() {

@@ -4,6 +4,7 @@
 pub mod chart;
 pub mod energy;
 pub mod html;
+pub mod label;
 pub mod model;
 pub mod off;
 pub mod state;

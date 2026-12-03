@@ -420,6 +420,18 @@ fn settings_view(st: &State) -> String {
         st.outbox.len(),
         if st.outbox.is_empty() || st.busy { " disabled" } else { "" }
     );
+    w!(
+        o,
+        r#"<section class="grp"><div class="ghead"><span>Label photos · Claude</span></div><form class="form" data-f="ai">
+<label class="fl w4">Claude API key<input id="a-key" type="password" autocomplete="off" placeholder="sk-ant-…" value="{}"></label>
+<label class="fl w4">Model<select id="a-model">"#,
+        esc(&st.ai_key)
+    );
+    for (id, label, _, _) in crate::label::MODELS {
+        w!(o, r#"<option value="{id}"{}>{label}</option>"#, if st.ai_model == id { " selected" } else { "" });
+    }
+    o.push_str(r#"</select></label><button class="btn primary w4">Save</button></form>
+<p class="note">Optional: reads a photo of a nutrition table into the food form. The key stays on this phone. Each photo is shrunk on the phone before it is sent to Anthropic (usually 30–100 KB, never over 250 KB); the cost of each read is shown after it. Create a key at console.anthropic.com (billed separately from a Claude subscription) and set a monthly spend limit there.</p></section>"#);
     o.push_str(r#"<p class="note">Energy Balance · your data lives in your Google Sheet; this phone keeps a copy so the app works offline. Product lookups: Open Food Facts (ODbL).</p>"#);
     o
 }
@@ -554,13 +566,16 @@ pub fn dialog(st: &State) -> String {
             let old = id.as_deref().and_then(|id| data.food(id));
             let (name, unit, per, dq, pinned, barcode) = match (old, prefill) {
                 (Some(f), _) => (f.name.clone(), f.unit, Some(f.per), f.default_qty, f.pinned, f.barcode.clone()),
-                (None, Some(p)) => (p.name.clone(), Unit::G, Some(p.per), 100.0, false, p.code.clone()),
+                (None, Some(p)) => {
+                    let dq = if p.qty > 0.0 { p.qty } else if p.unit == Unit::Pc { 1.0 } else { 100.0 };
+                    (p.name.clone(), p.unit, Some(p.per), dq, false, p.code.clone())
+                }
                 (None, None) => (String::new(), Unit::G, None, 100.0, false, String::new()),
             };
             o.push_str(&dlg_head(if old.is_some() { "Food" } else if *then_log { "New food, then log it" } else { "New food" }));
             w!(
                 o,
-                r#"<div class="fg"><label class="fl w3">Name<input id="f-name" value="{}"></label><button type="button" class="btn offb" data-a="off-search">{ICON_SEARCH}Look up</button></div><div id="offres" class="offres">{}</div>"#,
+                r#"<div class="fg"><label class="fl w4">Name<input id="f-name" value="{}"></label><button type="button" class="btn w2" data-a="off-search">{ICON_SEARCH}Look up</button><button type="button" class="btn w2" data-a="label-photo">{ICON_CAMERA}Label photo</button></div><div id="offres" class="offres">{}</div>"#,
                 esc(&name),
                 off_results(st)
             );
@@ -598,8 +613,11 @@ pub fn dialog(st: &State) -> String {
             o.push_str(&dlg_foot(old.is_some(), "Save"));
         }
         Dlg::Scan { .. } => {
-            o.push_str(&dlg_head("Scan a barcode"));
-            o.push_str(r#"<div class="scanbox"><video id="scanv" playsinline muted></video></div><p class="note" id="scanmsg">Starting the camera…</p><div class="fg"><label class="fl w3">Or type the code<input id="f-code" inputmode="numeric"></label><button class="btn offb">Look up</button></div>"#);
+            o.push_str(&dlg_head("Scan a barcode or QR code"));
+            w!(
+                o,
+                r#"<div class="scanbox"><video id="scanv" playsinline muted></video></div><p class="note" id="scanmsg">Starting the camera…</p><div class="fg"><label class="fl w3">Or type the code<input id="f-code" inputmode="numeric"></label><button class="btn offb">Look up</button><button type="button" class="btn w4" data-a="label-photo">{ICON_CAMERA}Photo of the nutrition table</button></div>"#
+            );
         }
     }
     o.push_str("</form>");

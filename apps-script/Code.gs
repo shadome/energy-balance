@@ -14,6 +14,10 @@
  * Send the POST body as text/plain so the browser does not need a CORS preflight.
  */
 
+// The spreadsheet's id, from its address (…/spreadsheets/d/<id>/edit). Leave empty when this script was
+// opened from the spreadsheet itself (Extensions → Apps Script). A SHEET_ID script property also works.
+const SHEET_ID = '';
+
 // Your weight, used only by setup() to work out the starter activities' kcal per hour (MET × kg).
 const BODY_KG = 75;
 
@@ -86,7 +90,7 @@ const OLD_LOG_HEADER = 'id,datetime,food,quantity';
 function idCol_(table) { return table === 'settings' ? 'key' : 'id'; }
 
 function ss_() {
-  const id = PropertiesService.getScriptProperties().getProperty('SHEET_ID');
+  const id = PropertiesService.getScriptProperties().getProperty('SHEET_ID') || SHEET_ID;
   return id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
 }
 
@@ -141,9 +145,10 @@ function setup() {
     appendRows_(sh, headers_(sh), starters[t].map(o => Object.assign({ id: Utilities.getUuid() }, o)));
     Logger.log('Added ' + starters[t].length + ' starter rows to ' + t);
   });
-  // 4. Remove the empty default "Sheet1" if it is still there.
-  const s1 = ss.getSheetByName('Sheet1');
-  if (s1 && s1.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(s1);
+  // 4. Remove empty extra tabs, such as the default "Sheet1" (whatever its name in your language).
+  ss.getSheets().forEach(sh => {
+    if (!(sh.getName() in SCHEMA) && sh.getLastRow() === 0 && sh.getLastColumn() === 0) ss.deleteSheet(sh);
+  });
   // 5. The API key.
   const props = PropertiesService.getScriptProperties();
   if (!props.getProperty('API_KEY')) props.setProperty('API_KEY', Utilities.getUuid().replace(/-/g, ''));

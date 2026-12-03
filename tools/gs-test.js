@@ -37,7 +37,7 @@ class Sheet {
   setFrozenRows() {}
   deleteRow(r) { this.data.splice(r - 1, 1); }
 }
-const sheets = [new Sheet('Sheet1', [['id', 'datetime', 'food', 'quantity'], ['u1', '2026-03-31T08:00:00', 'oatmeal', '1 bowl']])];
+const sheets = [new Sheet('Sheet1', [['id', 'datetime', 'food', 'quantity'], ['u1', '2026-03-31T08:00:00', 'oatmeal', '1 bowl']]), new Sheet('Feuille 1')];
 const ss = {
   getSheets: () => sheets.slice(),
   getSheetByName: (n) => sheets.find((s) => s.name === n) || null,

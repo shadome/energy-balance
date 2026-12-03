@@ -551,7 +551,7 @@ async fn read_label(file: web_sys::File) {
             open_dialog();
         }
         Some(Dlg::Food { .. }) => {
-            apply_live(crate::state::item_fill(&item));
+            apply_live(with(|s| s.item_fill(&item)));
             photo_msg(&note);
         }
         _ => {}
@@ -638,13 +638,7 @@ fn on_click(e: web_sys::Event) {
         }
         "entry" => {
             let d = with(|s| {
-                s.data.food_log.iter().find(|e| e.id == id).map(|e| {
-                    if e.is_one_off() {
-                        Dlg::OneOff { id: Some(id.clone()), name: String::new() }
-                    } else {
-                        Dlg::Entry { id: Some(id.clone()), food_id: e.food_id.clone() }
-                    }
-                })
+                s.data.food_log.iter().find(|e| e.id == id).map(|e| Dlg::Entry { id: Some(id.clone()), food_id: e.food_id.clone() })
             });
             if let Some(d) = d {
                 with(|s| s.open(d));
@@ -658,11 +652,9 @@ fn on_click(e: web_sys::Event) {
                 open_dialog();
             }
         }
-        "qs" | "adhoc" | "one-off" | "new-food" | "new-food-log" | "edit-food" | "new-act" | "edit-act" | "scan-log" | "scan-dict" => {
+        "qs" | "new-food" | "new-food-log" | "edit-food" | "new-act" | "new-act-log" | "edit-act" | "scan-log" | "scan-dict" => {
             let d = match act.as_str() {
                 "qs" => Dlg::Sport { id: None, activity_id: id },
-                "adhoc" => Dlg::Sport { id: None, activity_id: String::new() },
-                "one-off" => Dlg::OneOff { id: None, name: v },
                 "new-food" => Dlg::Food { id: None, prefill: None, then_log: false },
                 "new-food-log" => Dlg::Food {
                     id: None,
@@ -670,8 +662,9 @@ fn on_click(e: web_sys::Event) {
                     then_log: true,
                 },
                 "edit-food" => Dlg::Food { id: Some(id), prefill: None, then_log: false },
-                "new-act" => Dlg::Activity { id: None },
-                "edit-act" => Dlg::Activity { id: Some(id) },
+                "new-act" => Dlg::Activity { id: None, then_log: false },
+                "new-act-log" => Dlg::Activity { id: None, then_log: true },
+                "edit-act" => Dlg::Activity { id: Some(id), then_log: false },
                 "scan-log" => Dlg::Scan { then_log: true },
                 _ => Dlg::Scan { then_log: false },
             };

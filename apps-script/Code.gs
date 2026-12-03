@@ -9,7 +9,7 @@
  * Execute as: Me, Who has access: Anyone. Copy the /exec URL and the key into the app's settings.
  *
  * API (every call carries the key):
- *   GET  <url>?key=K                          → { ok, tables: { foods: [...], activities, food_log, sport_log, settings } }
+ *   GET  <url>?key=K                          → { ok, tables: { foods: [...], portions, activities, food_log, sport_log, settings } }
  *   POST <url>  body {"key":K,"ops":[...]}     → { ok, applied }
  *        op = {"op":"put","table":T,"row":{...}}   insert, or update the row with the same id (only the given columns)
  *           | {"op":"del","table":T,"id":ID}      delete the row with that id (no error if absent)
@@ -25,45 +25,58 @@ const SHEET_ID = '';
 const BODY_KG = 75;
 
 // Starter lists, written by setup() into the foods / activities tabs only while they are empty.
-// Typical table values per 100 g (or 100 ml, or per piece for "pc"): check against your labels and edit freely.
-// [name, unit, kcal, protein, carbs, fat, fibre, usual quantity, pinned]
+// Typical table values per 100 g (or per 100 ml for drinks): check against your labels and edit freely.
+// Portions say how much one piece, slice, glass… weighs, so the app can log "2 slices" as well as "50 g".
+// [name, unit, kcal, protein, carbs, fat, fibre (per 100 g or ml), [[portion, size in g or ml], …], [usual quantity, of what], pinned]
 const STARTER_FOODS = [
-  ['Porridge oats', 'g', 372, 13.5, 58.7, 7, 10, 60, ''],
-  ['Muesli, no added sugar', 'g', 363, 10, 60, 6.5, 8, 60, ''],
-  ['Semi-skimmed milk', 'ml', 46, 3.4, 4.8, 1.6, 0, 200, ''],
-  ['Plain yogurt (125 g pot)', 'pc', 60, 5, 6, 1.5, 0, 1, ''],
-  ['Skyr / fromage blanc 0%', 'g', 57, 10, 4, 0.2, 0, 150, ''],
-  ['Banana', 'pc', 105, 1.3, 27, 0.4, 3.1, 1, 'x'],
-  ['Apple', 'pc', 95, 0.5, 25, 0.3, 4.4, 1, 'x'],
-  ['Orange', 'pc', 62, 1.2, 15.4, 0.2, 3.1, 1, ''],
-  ['Baguette', 'g', 274, 9.4, 56, 1.3, 2.9, 60, ''],
-  ['Wholemeal bread', 'g', 247, 13, 41, 3.4, 7, 60, ''],
-  ['Butter', 'g', 745, 0.7, 0.6, 82, 0, 10, ''],
-  ['Jam', 'g', 250, 0.4, 60, 0.1, 1, 20, ''],
-  ['Honey', 'g', 304, 0.3, 82, 0, 0.2, 15, ''],
-  ['Egg', 'pc', 72, 6.3, 0.4, 4.8, 0, 2, ''],
-  ['Coffee, black', 'pc', 2, 0.3, 0, 0, 0, 1, 'x'],
-  ['Coffee with milk', 'pc', 25, 1.3, 1.9, 1.3, 0, 1, ''],
-  ['Pasta, cooked', 'g', 158, 5.8, 31, 0.9, 1.8, 250, ''],
-  ['Rice, cooked', 'g', 130, 2.7, 28, 0.3, 0.4, 200, ''],
-  ['Potatoes, boiled', 'g', 87, 1.9, 20, 0.1, 1.8, 250, ''],
-  ['Lentils, cooked', 'g', 116, 9, 20, 0.4, 7.9, 200, ''],
-  ['Chicken breast, cooked', 'g', 165, 31, 0, 3.6, 0, 150, ''],
-  ['Minced beef 5%, raw', 'g', 125, 21, 0, 5, 0, 125, ''],
-  ['Salmon fillet, cooked', 'g', 206, 22, 0, 13, 0, 130, ''],
-  ['Tuna in water, drained', 'g', 116, 26, 0, 1, 0, 100, ''],
-  ['Ham (jambon blanc)', 'g', 115, 20, 1, 3.5, 0, 45, ''],
-  ['Emmental / Comté', 'g', 390, 28, 0, 31, 0, 30, ''],
-  ['Green beans, cooked', 'g', 35, 1.9, 7.9, 0.3, 3.2, 150, ''],
-  ['Mixed salad', 'g', 15, 1.4, 2.9, 0.2, 1.3, 80, ''],
-  ['Tomato', 'pc', 22, 1.1, 4.8, 0.2, 1.5, 1, ''],
-  ['Olive oil', 'g', 884, 0, 0, 100, 0, 10, ''],
-  ['Dark chocolate 70%', 'g', 598, 7.8, 46, 43, 11, 20, ''],
-  ['Almonds', 'g', 579, 21, 22, 50, 12.5, 25, ''],
-  ['Whey protein', 'g', 380, 78, 6, 6, 0, 30, ''],
-  ['Orange juice', 'ml', 45, 0.7, 10.4, 0.2, 0.2, 200, ''],
-  ['Beer 5% (33 cl)', 'pc', 140, 1.5, 11, 0, 0, 1, ''],
-  ['Wine (12.5 cl glass)', 'pc', 85, 0.1, 2.6, 0, 0, 1, ''],
+  ['Porridge oats', 'g', 372, 13.5, 58.7, 7, 10, [['bowl', 60], ['tbsp', 10]], [1, 'bowl'], ''],
+  ['Muesli, no added sugar', 'g', 363, 10, 60, 6.5, 8, [['bowl', 60]], [1, 'bowl'], ''],
+  ['Semi-skimmed milk', 'ml', 46, 3.4, 4.8, 1.6, 0, [['glass', 200], ['bowl', 250], ['dash', 20]], [1, 'glass'], ''],
+  ['Plain yogurt', 'g', 48, 4, 4.8, 1.2, 0, [['pot', 125]], [1, 'pot'], ''],
+  ['Skyr / fromage blanc 0%', 'g', 57, 10, 4, 0.2, 0, [['pot', 150], ['tbsp', 30]], [1, 'pot'], ''],
+  ['Banana', 'g', 89, 1.1, 22.8, 0.3, 2.6, [['piece', 120]], [1, 'piece'], 'x'],
+  ['Apple', 'g', 52, 0.3, 13.8, 0.2, 2.4, [['piece', 180]], [1, 'piece'], 'x'],
+  ['Orange', 'g', 47, 0.9, 11.8, 0.1, 2.4, [['piece', 130]], [1, 'piece'], ''],
+  ['Baguette', 'g', 274, 9.4, 56, 1.3, 2.9, [['piece', 250], ['half', 125], ['quarter', 62], ['slice', 25]], [1, 'piece'], ''],
+  ['Wholemeal bread', 'g', 247, 13, 41, 3.4, 7, [['slice', 35]], [2, 'slice'], ''],
+  ['Butter', 'g', 745, 0.7, 0.6, 82, 0, [['portion', 10], ['tbsp', 15]], [1, 'portion'], ''],
+  ['Jam', 'g', 250, 0.4, 60, 0.1, 1, [['tsp', 7], ['tbsp', 20]], [1, 'tbsp'], ''],
+  ['Honey', 'g', 304, 0.3, 82, 0, 0.2, [['tsp', 7], ['tbsp', 21]], [1, 'tsp'], ''],
+  ['Egg', 'g', 143, 12.6, 0.7, 9.5, 0, [['piece', 50]], [2, 'piece'], ''],
+  ['Café au lait (half milk)', 'ml', 24, 1.8, 2.5, 0.8, 0, [['cup', 150], ['mug', 250]], [1, 'cup'], ''],
+  ['Pasta, cooked', 'g', 158, 5.8, 31, 0.9, 1.8, [['plate', 250]], [1, 'plate'], ''],
+  ['Rice, cooked', 'g', 130, 2.7, 28, 0.3, 0.4, [['plate', 200]], [1, 'plate'], ''],
+  ['Potatoes, boiled', 'g', 87, 1.9, 20, 0.1, 1.8, [['piece', 150], ['plate', 250]], [1, 'plate'], ''],
+  ['Lentils, cooked', 'g', 116, 9, 20, 0.4, 7.9, [['plate', 200]], [1, 'plate'], ''],
+  ['Salmon fillet, cooked', 'g', 206, 22, 0, 13, 0, [['fillet', 130]], [1, 'fillet'], ''],
+  ['Tuna in water, drained', 'g', 116, 26, 0, 1, 0, [['can', 100]], [1, 'can'], ''],
+  ['Emmental / Comté', 'g', 390, 28, 0, 31, 0, [['portion', 30], ['slice', 20]], [1, 'portion'], ''],
+  ['Green beans, cooked', 'g', 35, 1.9, 7.9, 0.3, 3.2, [['plate', 150]], [1, 'plate'], ''],
+  ['Mixed salad', 'g', 15, 1.4, 2.9, 0.2, 1.3, [['bowl', 80]], [1, 'bowl'], ''],
+  ['Tomato', 'g', 18, 0.9, 3.9, 0.2, 1.2, [['piece', 120]], [1, 'piece'], ''],
+  ['Olive oil', 'g', 884, 0, 0, 100, 0, [['tbsp', 13.5], ['tsp', 4.5]], [1, 'tbsp'], ''],
+  ['Dark chocolate 70%', 'g', 598, 7.8, 46, 43, 11, [['square', 5], ['bar', 100]], [4, 'square'], ''],
+  ['Almonds', 'g', 579, 21, 22, 50, 12.5, [['handful', 25]], [1, 'handful'], ''],
+  ['Whey protein', 'g', 380, 78, 6, 6, 0, [['scoop', 30]], [1, 'scoop'], ''],
+  ['Orange juice', 'ml', 45, 0.7, 10.4, 0.2, 0.2, [['glass', 200]], [1, 'glass'], ''],
+  ['Beer 5%', 'ml', 43, 0.5, 3.6, 0, 0, [['demi', 250], ['bottle', 330], ['pint', 500]], [1, 'bottle'], ''],
+  ['Wine, red or white', 'ml', 83, 0.1, 2.6, 0, 0, [['glass', 125], ['bottle', 750]], [1, 'glass'], ''],
+];
+// The first starter list (some values per piece, meat, black coffee). setup() turns those rows into the ones above,
+// keeping their ids and pins, as long as their unit and kcal were not changed since: [name, unit, kcal, now called].
+// An empty "now called" removes the row (meat, drinks without calories); the food log keeps its own values.
+const OLD_STARTERS = [
+  ['Porridge oats', 'g', 372], ['Muesli, no added sugar', 'g', 363], ['Semi-skimmed milk', 'ml', 46],
+  ['Plain yogurt (125 g pot)', 'pc', 60, 'Plain yogurt'], ['Skyr / fromage blanc 0%', 'g', 57], ['Banana', 'pc', 105],
+  ['Apple', 'pc', 95], ['Orange', 'pc', 62], ['Baguette', 'g', 274], ['Wholemeal bread', 'g', 247], ['Butter', 'g', 745],
+  ['Jam', 'g', 250], ['Honey', 'g', 304], ['Egg', 'pc', 72], ['Coffee, black', 'pc', 2, ''],
+  ['Coffee with milk', 'pc', 25, 'Café au lait (half milk)'], ['Pasta, cooked', 'g', 158], ['Rice, cooked', 'g', 130],
+  ['Potatoes, boiled', 'g', 87], ['Lentils, cooked', 'g', 116], ['Chicken breast, cooked', 'g', 165, ''],
+  ['Minced beef 5%, raw', 'g', 125, ''], ['Salmon fillet, cooked', 'g', 206], ['Tuna in water, drained', 'g', 116],
+  ['Ham (jambon blanc)', 'g', 115, ''], ['Emmental / Comté', 'g', 390], ['Green beans, cooked', 'g', 35],
+  ['Mixed salad', 'g', 15], ['Tomato', 'pc', 22], ['Olive oil', 'g', 884], ['Dark chocolate 70%', 'g', 598],
+  ['Almonds', 'g', 579], ['Whey protein', 'g', 380], ['Orange juice', 'ml', 45], ['Beer 5% (33 cl)', 'pc', 140, 'Beer 5%'],
+  ['Wine (12.5 cl glass)', 'pc', 85, 'Wine, red or white'],
 ];
 // [name, MET (total energy as a multiple of resting), usual minutes, pinned]
 // METs from the Compendium of Physical Activities (Ainsworth et al., 2011; 2024 update). kcal per hour = MET × BODY_KG,
@@ -83,14 +96,17 @@ const STARTER_ACTIVITIES = [
 ];
 
 const SCHEMA = {
-  foods: ['id', 'name', 'unit', 'kcal', 'protein', 'carbs', 'fat', 'fibre', 'default_qty', 'pinned', 'barcode'],
+  foods: ['id', 'name', 'unit', 'kcal', 'protein', 'carbs', 'fat', 'fibre', 'default_qty', 'default_portion', 'pinned', 'barcode'],
+  // How much one portion of a food weighs, in the food's unit: Baguette · slice · 25.
+  portions: ['id', 'food_id', 'food', 'portion', 'size'],
   activities: ['id', 'name', 'kcal_per_hour', 'default_min', 'pinned'],
   food_log: ['id', 'datetime', 'food_id', 'food', 'quantity', 'unit', 'kcal', 'protein', 'carbs', 'fat', 'fibre'],
   sport_log: ['id', 'start', 'minutes', 'activity_id', 'activity', 'kcal'],
   settings: ['key', 'value'],
 };
 // Columns kept as plain text so Sheets never turns them into dates or numbers (barcodes keep leading zeros).
-const TEXT_COLS = ['id', 'datetime', 'start', 'food_id', 'activity_id', 'barcode', 'key', 'value', 'unit', 'name', 'food', 'activity'];
+const TEXT_COLS = ['id', 'datetime', 'start', 'food_id', 'activity_id', 'barcode', 'key', 'value', 'unit', 'name', 'food', 'activity',
+  'portion', 'default_portion'];
 const DEFAULT_SETTINGS = [['maintenance_kcal', '2200'], ['sleep_from', '01:00'], ['sleep_to', '09:00'], ['sleep_ratio', '0.65']];
 const OLD_LOG_HEADER = 'id,datetime,food,quantity';
 
@@ -142,16 +158,22 @@ function setup() {
   const st = ss.getSheetByName('settings');
   const have = readTable_(ss, 'settings').map(r => r.key);
   appendRows_(st, headers_(st), DEFAULT_SETTINGS.filter(kv => have.indexOf(kv[0]) < 0).map(kv => ({ key: kv[0], value: kv[1] })));
-  const starters = {
-    foods: STARTER_FOODS.map(f => ({ name: f[0], unit: f[1], kcal: f[2], protein: f[3], carbs: f[4], fat: f[5], fibre: f[6], default_qty: f[7], pinned: f[8] })),
-    activities: STARTER_ACTIVITIES.map(a => ({ name: a[0], kcal_per_hour: Math.round(a[1] * BODY_KG), default_min: a[2], pinned: a[3] })),
-  };
-  Object.keys(starters).forEach(t => {
-    if (readTable_(ss, t).length) return;
-    const sh = ss.getSheetByName(t);
-    appendRows_(sh, headers_(sh), starters[t].map(o => Object.assign({ id: Utilities.getUuid() }, o)));
-    Logger.log('Added ' + starters[t].length + ' starter rows to ' + t);
-  });
+  const foods = readTable_(ss, 'foods');
+  if (!foods.length) {
+    const rows = STARTER_FOODS.map(f => starterFood_(f, Utilities.getUuid()));
+    const fsh = ss.getSheetByName('foods'), psh = ss.getSheetByName('portions');
+    appendRows_(fsh, headers_(fsh), rows);
+    appendRows_(psh, headers_(psh), [].concat.apply([], STARTER_FOODS.map((f, i) => starterPortions_(f, rows[i].id))));
+    Logger.log('Added ' + rows.length + ' starter foods and their portions');
+  } else {
+    upgradeStarters_(ss, foods);
+  }
+  if (!readTable_(ss, 'activities').length) {
+    const sh = ss.getSheetByName('activities');
+    const rows = STARTER_ACTIVITIES.map(a => ({ id: Utilities.getUuid(), name: a[0], kcal_per_hour: Math.round(a[1] * BODY_KG), default_min: a[2], pinned: a[3] }));
+    appendRows_(sh, headers_(sh), rows);
+    Logger.log('Added ' + rows.length + ' starter activities');
+  }
   // 4. Remove empty extra tabs, such as the default "Sheet1" (whatever its name in your language).
   ss.getSheets().forEach(sh => {
     if (!(sh.getName() in SCHEMA) && sh.getLastRow() === 0 && sh.getLastColumn() === 0) ss.deleteSheet(sh);
@@ -160,6 +182,44 @@ function setup() {
   const props = PropertiesService.getScriptProperties();
   if (!props.getProperty('API_KEY')) props.setProperty('API_KEY', Utilities.getUuid().replace(/-/g, ''));
   Logger.log('API key: ' + props.getProperty('API_KEY'));
+}
+
+function starterFood_(f, id) {
+  const usual = f[8], isUnit = usual[1] === f[1];
+  return {
+    id: id, name: f[0], unit: f[1], kcal: f[2], protein: f[3], carbs: f[4], fat: f[5], fibre: f[6],
+    default_qty: usual[0], default_portion: isUnit ? '' : usual[1], pinned: f[9],
+  };
+}
+
+function starterPortions_(f, foodId) {
+  return f[7].map(p => ({ id: Utilities.getUuid(), food_id: foodId, food: f[0], portion: p[0], size: p[1] }));
+}
+
+/** Rows still exactly as the first starter list wrote them become the new starters (same id, same pin). */
+function upgradeStarters_(ss, foods) {
+  const portions = readTable_(ss, 'portions');
+  const ops = [];
+  let changed = 0, removed = 0;
+  foods.forEach(r => {
+    const old = OLD_STARTERS.filter(o => o[0] === String(r.name).trim())[0];
+    if (!old || String(r.unit).trim() !== old[1] || Number(r.kcal) !== old[2]) return;
+    const to = old.length > 3 ? old[3] : old[0];
+    portions.filter(p => p.food_id === r.id).forEach(p => ops.push({ op: 'del', table: 'portions', id: p.id }));
+    if (!to) {
+      ops.push({ op: 'del', table: 'foods', id: r.id });
+      removed++;
+      return;
+    }
+    const f = STARTER_FOODS.filter(s => s[0] === to)[0];
+    const row = starterFood_(f, r.id);
+    row.pinned = r.pinned;
+    ops.push({ op: 'put', table: 'foods', row: row });
+    starterPortions_(f, r.id).forEach(p => ops.push({ op: 'put', table: 'portions', row: p }));
+    changed++;
+  });
+  if (ops.length) applyOps_(ss, ops);
+  if (changed || removed) Logger.log('Starter foods: ' + changed + ' now per 100 g with portions, ' + removed + ' removed');
 }
 
 function cellOut_(v, tz) {

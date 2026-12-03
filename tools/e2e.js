@@ -19,14 +19,17 @@ function seed() {
     ['porridge', 'Porridge oats', 'g', 372, 13.5, 58.7, 7, 10, 80, 'x'],
     ['skyr', 'Skyr natural', 'g', 63, 11, 4, 0.2, 0, 150, 'x'],
     ['banana', 'Banana', 'pc', 105, 1.3, 27, 0.4, 3.1, 1, ''],
-    ['chicken', 'Chicken breast', 'g', 165, 31, 0, 3.6, 0, 200, ''],
+    ['tofu', 'Tofu, firm', 'g', 145, 15, 2, 8.7, 2.3, 200, ''],
     ['rice', 'Basmati rice, cooked', 'g', 130, 2.7, 28, 0.3, 0.4, 250, ''],
-    ['chili', 'Chili con carne (mine)', 'g', 118, 9.5, 9, 4.6, 3.2, 400, 'x'],
+    ['chili', 'Chili sin carne (mine)', 'g', 105, 6, 14, 2.5, 5.5, 400, 'x'],
     ['coffee', 'Coffee with milk', 'pc', 25, 1.3, 1.9, 1.3, 0, 1, ''],
     ['bread', 'Wholemeal bread', 'g', 247, 13, 41, 3.4, 7, 60, ''],
+    ['bag', 'Baguette', 'g', 274, 9.4, 56, 1.3, 2.9, 1, 'x'],
   ].map(([id, name, unit, kcal, protein, carbs, fat, fibre, default_qty, pinned]) =>
-    ({ id, name, unit, kcal, protein, carbs, fat, fibre, default_qty, pinned, barcode: '' }));
+    ({ id, name, unit, kcal, protein, carbs, fat, fibre, default_qty, default_portion: '', pinned, barcode: '' }));
   foods[1].barcode = '3033490004521';
+  foods[8].default_portion = 'piece';
+  const portions = [['p1', 'piece', 250], ['p2', 'half', 125], ['p3', 'slice', 25]].map(([id, portion, size]) => ({ id, food_id: 'bag', food: 'Baguette', portion, size }));
   const activities = [
     { id: 'run', name: 'Run', kcal_per_hour: 720, default_min: 45, pinned: 'x' },
     { id: 'bad', name: 'Badminton', kcal_per_hour: 520, default_min: 90, pinned: 'x' },
@@ -43,17 +46,17 @@ function seed() {
   for (let i = 20; i >= 0; i--) {
     const d = new Date(2026, 11, 3 - i);
     add(d, '08:10', 'porridge', 80); add(d, '08:15', 'coffee', 1);
-    if (i === 0) { add(d, '12:40', 'chicken', 200); add(d, '12:40', 'rice', 250); break; }
+    if (i === 0) { add(d, '12:40', 'tofu', 200); add(d, '12:40', 'rice', 250); break; }
     add(d, '10:30', 'banana', 1);
-    if (i % 2) { add(d, '13:00', 'chili', 400); add(d, '13:00', 'rice', 200); } else { add(d, '12:45', 'chicken', 220); add(d, '12:45', 'bread', 90); }
+    if (i % 2) { add(d, '13:00', 'chili', 400); add(d, '13:00', 'rice', 200); } else { add(d, '12:45', 'tofu', 220); add(d, '12:45', 'bread', 90); }
     add(d, '16:30', 'skyr', 150);
-    if (i % 3 === 0) add(d, '20:00', 'chili', 450 + (i % 4) * 60); else { add(d, '19:45', 'rice', 300); add(d, '19:45', 'chicken', 180); }
+    if (i % 3 === 0) add(d, '20:00', 'chili', 450 + (i % 4) * 60); else { add(d, '19:45', 'rice', 300); add(d, '19:45', 'tofu', 180); }
     if (i % 5 === 1) add(new Date(2026, 11, 4 - i), '00:30', 'bread', 60); // a late snack after midnight
     if (i % 3 === 1) sport_log.push({ id: `s${i}`, start: dt(d, '18:00'), minutes: 45, activity_id: 'run', activity: 'Run', kcal: 540 });
     if (i % 7 === 2) sport_log.push({ id: `b${i}`, start: dt(d, '20:00'), minutes: 90, activity_id: 'bad', activity: 'Badminton', kcal: 780 });
   }
   const settings = [['maintenance_kcal', '2300'], ['sleep_from', '01:00'], ['sleep_to', '09:00'], ['sleep_ratio', '0.65']].map(([key, value]) => ({ key, value }));
-  return { foods, activities, food_log, sport_log, settings };
+  return { foods, portions, activities, food_log, sport_log, settings };
 }
 
 (async () => {
@@ -110,7 +113,7 @@ function seed() {
       return route.fulfill({ status: 401, headers: allow, contentType: 'application/json',
         body: JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } }) });
     }
-    const answer = { readable: true, name: 'Soupe de lentilles', basis: '100g', kcal: 62, protein: 3.5, carbs: 8.1, fat: 1.2, fibre: 2.4, portion: 300, barcode: '' };
+    const answer = { readable: true, name: 'Soupe de lentilles', basis: '100g', kcal: 62, protein: 3.5, carbs: 8.1, fat: 1.2, fibre: 2.4, portion: 300, portion_name: 'Bol', barcode: '' };
     return route.fulfill({ status: 200, headers: allow, contentType: 'application/json', body: JSON.stringify({
       id: 'msg_1', type: 'message', role: 'assistant', model: body.model,
       content: [{ type: 'thinking', thinking: '', signature: 's' }, { type: 'text', text: JSON.stringify(answer) }],
@@ -178,36 +181,76 @@ function seed() {
   await page.waitForSelector('#dlg[open]', { state: 'detached' }).catch(() => {});
   assert.ok(!(await page.locator('#dlg').evaluate((d) => d.open)));
 
+  // 3b. A food with portions: one tap logs its usual portion; the log dialog counts it any way it knows.
+  await page.click('#fchips [data-a=qf][data-id=bag]');
+  await page.waitForSelector('.toast');
+  assert.ok((await text('.toast')).includes('Baguette 1× piece · 685'), await text('.toast'));
+  await page.click('.toast [data-a=toast-edit]');
+  assert.strictEqual(await page.inputValue('#f-qu'), 'piece');
+  assert.ok((await page.locator('#f-qu option').allTextContents()).includes('slice (25 g)'));
+  await page.selectOption('#f-qu', 'g');
+  assert.strictEqual(await page.inputValue('#f-qty'), '250', 'same amount, in grams');
+  await page.selectOption('#f-qu', 'slice');
+  assert.strictEqual(await page.inputValue('#f-qty'), '10');
+  await page.fill('#f-qty', '3');
+  assert.ok((await text('#f-prev')).includes('206'), await text('#f-prev'));
+  assert.strictEqual(await page.locator('#dlg #f-kcal').count(), 0, 'no kcal to type when logging');
+  await shot('03b-portions');
+  await page.click('#dlg button.primary');
+  await page.waitForFunction(() => document.querySelector('.sync').textContent.includes('✓'));
+  const bagRow = db.food_log.find((x) => x.food === 'Baguette');
+  assert.deepStrictEqual([bagRow.quantity, bagRow.unit, bagRow.kcal], [3, 'slice', 205.5]);
+  assert.ok((await text('.log')).includes('3× slice'));
+
   // 4. Search finds non-pinned foods.
   await page.fill('#food-q', 'bread');
   await page.waitForSelector('#fchips [data-id=bread]');
   assert.ok(await page.locator('#food-q').evaluate((i) => document.activeElement === i), 'focus kept');
   await page.fill('#food-q', '');
 
-  // 5. Sport: start follows now − duration until edited; kcal follows the rate.
+  // 5. Sport: start follows now − duration until edited; kcal follow the activity's rate, with nothing to type.
   await page.click('[data-a=qs][data-id=run]');
   assert.strictEqual(await page.inputValue('#f-time'), '13:45');
+  assert.strictEqual(await page.locator('#dlg #f-kcal').count(), 0);
   await page.fill('#f-min', '30');
   assert.strictEqual(await page.inputValue('#f-time'), '14:00');
-  assert.strictEqual(await page.inputValue('#f-kcal'), '360');
+  assert.ok((await text('#f-prev')).includes('360'));
   await page.fill('#f-time', '13:00');
   await page.fill('#f-min', '60');
   assert.strictEqual(await page.inputValue('#f-time'), '13:00', 'start no longer prefilled once edited');
-  assert.strictEqual(await page.inputValue('#f-kcal'), '720');
+  assert.ok((await text('#f-prev')).includes('720'));
   await shot('03-sport-dialog');
   await page.click('#dlg button.primary');
   await page.waitForSelector('.sl [data-a=sport]');
+  await page.waitForFunction(() => document.querySelector('.sync').textContent.includes('✓'));
+  assert.ok(db.sport_log.some((x) => x.activity === 'Run' && x.minutes === 60 && x.kcal === 720));
 
-  // 6. One-off kept as a food.
-  await page.click('[data-a=one-off]');
+  // 6. Something new: a food (values per 100 g, and a portion) or an activity (kcal per hour), then logged.
+  await page.click('[data-a=new-food-log]');
+  assert.ok((await text('#dlg h2')).includes('then log'));
   await page.fill('#f-name', 'Office cake');
   await page.fill('#f-kcal', '410');
   await page.fill('#f-protein', '5');
-  await page.check('#f-keep');
+  await page.fill('#f-pn-0', 'slice');
+  await page.fill('#f-pq-0', '80');
+  await page.selectOption('#f-dqu', 'slice');
+  await page.fill('#f-dq', '1');
+  await shot('06-new-food');
   await page.click('#dlg button.primary');
   await page.waitForFunction(() => document.querySelector('.sync').textContent.includes('✓'));
-  assert.ok(db.foods.some((x) => x.name === 'Office cake' && x.unit === 'pc'));
-  assert.ok(db.food_log.some((x) => x.food === 'Office cake' && x.kcal === 410));
+  const cake = db.foods.find((x) => x.name === 'Office cake');
+  assert.ok(cake && cake.unit === 'g' && cake.default_portion === 'slice' && cake.kcal === 410);
+  assert.ok(db.portions.some((p) => p.food_id === cake.id && p.portion === 'slice' && p.size === 80));
+  const cakeRow = db.food_log.find((x) => x.food === 'Office cake');
+  assert.deepStrictEqual([cakeRow.quantity, cakeRow.unit, cakeRow.kcal], [1, 'slice', 328]);
+  await page.click('[data-a=new-act-log]');
+  await page.fill('#f-name', 'Hike');
+  await page.fill('#f-kph', '450');
+  await page.fill('#f-dmin', '120');
+  await page.click('#dlg button.primary');
+  await page.waitForFunction(() => document.querySelector('.sync').textContent.includes('✓'));
+  assert.ok(db.activities.some((a) => a.name === 'Hike' && a.kcal_per_hour === 450));
+  assert.ok(db.sport_log.some((x) => x.activity === 'Hike' && x.minutes === 120 && x.kcal === 900));
 
   // 7. Chart crosshair.
   const box = await page.locator('#chart').boundingBox();
@@ -291,8 +334,11 @@ function seed() {
   await pickPhoto('#dlg [data-a=label-photo]');
   await page.waitForFunction(() => document.querySelector('#f-name') && document.querySelector('#f-name').value === 'Soupe de lentilles', null, { timeout: 20000 });
   assert.strictEqual(await page.inputValue('#f-unit'), 'g');
-  assert.strictEqual(await page.inputValue('#f-dq'), '300');
   assert.strictEqual(await page.inputValue('#f-kcal'), '62');
+  assert.strictEqual(await page.inputValue('#f-pn-0'), 'bol');
+  assert.strictEqual(await page.inputValue('#f-pq-0'), '300');
+  assert.strictEqual(await page.inputValue('#f-dqu'), 'bol');
+  assert.strictEqual(await page.inputValue('#f-dq'), '1');
   const note = await text('#offres');
   assert.ok(note.includes('Read by Claude Opus 5.5') && note.includes('KB sent'), note);
   const sent = claude[claude.length - 1];
@@ -307,13 +353,14 @@ function seed() {
   await shot('11b-label-read');
   await page.click('#dlg button.primary');
   await page.waitForFunction(() => document.querySelector('.sync').textContent.includes('✓'));
-  assert.ok(db.food_log.some((x) => x.food === 'Soupe de lentilles' && x.quantity === 300 && Math.abs(x.kcal - 186) < 0.01));
+  assert.ok(db.food_log.some((x) => x.food === 'Soupe de lentilles' && x.quantity === 1 && x.unit === 'bol' && Math.abs(x.kcal - 186) < 0.01));
   // In the food form itself, a photo fills the fields in place.
   await page.click('[data-a=tab][data-v=foods]');
   await page.click('[data-a=new-food]');
   await pickPhoto('#dlg [data-a=label-photo]');
   await page.waitForFunction(() => document.querySelector('#f-name').value === 'Soupe de lentilles', null, { timeout: 20000 });
   assert.strictEqual(await page.inputValue('#f-fibre'), '2.4');
+  assert.strictEqual(await page.inputValue('#f-dqu'), 'bol', 'the new portion is offered as the usual amount');
   await page.click('#dlg [data-a=close]');
   // A wrong key is explained.
   await page.click('[data-a=tab][data-v=settings]');

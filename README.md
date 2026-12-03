@@ -16,8 +16,9 @@ The app talks to your spreadsheet through a small Apps Script web app, [`apps-sc
 2. Replace the script's code with the contents of `apps-script/Code.gs`. Set `BODY_KG` near the top to your weight, then save. The starter activities' kcal/hour are computed once from it (MET × kg): after `setup`, changing your weight means editing those rates in the Sport tab or the sheet.
 3. Pick `setup` in the function list and press **Run**. Google asks for permission: choose your account, then **Advanced → Go to … (unsafe)** and **Allow**. The warning is shown for any script you add yourself. The only permission asked is to *view and manage spreadsheets that this application has been installed in*: the script's first line, `@OnlyCurrentDoc`, limits it to this one spreadsheet. It sends nothing anywhere else. You can withdraw it at any time in your Google account (Security → Third-party apps with account access). `setup`:
    - renames the old log tab (columns `id, datetime, food, quantity`) to **archive**, without changing it;
-   - creates the tabs `foods`, `activities`, `food_log`, `sport_log` and `settings`;
-   - fills `foods` and `activities` with a starter list of common items, if they are empty (edit or delete rows freely);
+   - creates the tabs `foods`, `portions`, `activities`, `food_log`, `sport_log` and `settings`;
+   - fills `foods` (values per 100 g or 100 ml, with portions such as *Baguette · piece · 250 g*) and `activities` with a starter list of common items, if they are empty (edit or delete rows freely). The list has no meat and no drink without calories;
+   - on a sheet set up with an earlier version, turns the earlier starter foods into the new ones (same ids, same pins), as long as you had not changed their unit or kcal; meat and black coffee are removed. Your own foods are left alone;
    - writes an **API key** to the execution log, shown below the code. Copy it.
    
    Running it again is safe: it adds nothing that is already there.
@@ -30,14 +31,15 @@ The key is what protects the sheet: anyone who has both the URL and the key can 
 
 ## Using it
 - **Day**: what you ate and burnt for the day. A day runs from 04:00 to 04:00, so a midnight snack belongs to the evening before. Swipe your finger over the chart to read values at any time.
-  - **One tap on a food** logs its usual quantity now. The bar that pops up offers **Edit** (quantity, time) and **Undo**.
-  - **Search** finds any food of your list. If nothing matches, you can log a **one-off** (name and totals, optionally kept as a food) or create a **new food**.
+  - **One tap on a food** logs its usual amount now (*Baguette 1× piece*, *Rice 200 g*). The bar that pops up offers **Edit** (quantity, time) and **Undo**.
+  - **Logging only asks how much**: the quantity, in grams (or ml) or in any portion of the food (*3 slices*, *1 piece*), or the duration for sport. The kcal and macros follow; to change them, edit the food or the activity.
+  - **Search** finds any food of your list. If nothing matches, **New food** creates it (values per 100 g) and logs it. **New** above the search does the same.
   - **Scan** reads a barcode, or a QR code that carries the product number (GS1 Digital Link), with the camera. A food you already have is logged at once. An unknown one is looked up on Open Food Facts, and the form opens pre-filled.
   - **Label photo** (in Scan and in the food form): photograph the nutrition table and Claude fills the form (name, per 100 g or 100 ml values, portion size). This is optional and needs your own Claude API key, see below.
-  - **Sport**: a tap on an activity asks for the duration and the start. The start follows *now − duration* until you change it. Kcal follows the activity's rate until you change it. **Ad hoc** is for one-time activities.
+  - **Sport**: a tap on an activity asks for the duration and the start. The start follows *now − duration* until you change it. The kcal follow the activity's kcal per hour. **New** creates an activity (kcal per hour) and logs a session of its usual duration.
   - Tap any logged row to change or delete it.
 - **Month**: each day shows its balance (eaten − burnt), the kcal eaten and the sport time. The coloured bar shows a surplus (blue) or a deficit (orange), and is full at 1000 kcal. Tap a day to open it.
-- **Foods / Sport**: your lists. ★ pins an item so it is always among the one-tap buttons. The rest of the buttons are your most-logged items of the last 30 days. **Look up** fills a food from Open Food Facts.
+- **Foods / Sport**: your lists. A food has its values per 100 g (or per 100 ml) and its portions: what one piece, slice, glass… weighs. Its usual amount can be in grams or in one of its portions. An activity has its total kcal per hour. ★ pins an item so it is always among the one-tap buttons. The rest of the buttons are your most-logged items of the last 30 days. **Look up** fills a food from Open Food Facts.
 - **⚙**: your maintenance kcal, sleep window and the sleep/awake ratio, plus the sheet connection.
 
 ### How "burnt" is computed
@@ -61,10 +63,11 @@ Edit it freely. Keep the header row, and keep datetimes as text in the form `202
 
 | Tab | Columns |
 |---|---|
-| `foods` | `id, name, unit` (g, ml or pc), `kcal, protein, carbs, fat, fibre` (per 100 g / 100 ml, or per piece), `default_qty, pinned` (x or blank), `barcode` |
+| `foods` | `id, name, unit` (g or ml; pc for a food from before portions), `kcal, protein, carbs, fat, fibre` (per 100 g or 100 ml), `default_qty, default_portion` (the usual amount: 2 + `slice`, or 150 + blank for 150 g), `pinned` (x or blank), `barcode` |
+| `portions` | `id, food_id, food` (the food's name, for reading), `portion` (piece, slice, glass…), `size` (in the food's unit: g or ml) |
 | `activities` | `id, name, kcal_per_hour` (total, basal included), `default_min, pinned` |
-| `food_log` | `id, datetime, food_id` (blank for a one-off), `food, quantity, unit, kcal, protein, carbs, fat, fibre` (totals for that quantity) |
-| `sport_log` | `id, start, minutes, activity_id` (blank for ad hoc), `activity, kcal` (total) |
+| `food_log` | `id, datetime, food_id, food, quantity, unit` (g, ml, or a portion name: 3 + `slice`), `kcal, protein, carbs, fat, fibre` (totals for that quantity) |
+| `sport_log` | `id, start, minutes, activity_id, activity, kcal` (total) |
 | `settings` | `key, value`: `maintenance_kcal`, `sleep_from`, `sleep_to`, `sleep_ratio` |
 
 Each log row keeps its own kcal and macros, copied when it was logged, so editing a food later never rewrites the past. Extra columns you add are left alone.

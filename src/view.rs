@@ -136,7 +136,7 @@ fn day_view(st: &State) -> String {
     // Food.
     w!(
         o,
-        r#"<section class="grp"><div class="ghead"><span>Food</span><span class="acts"><button type="button" class="mini" data-a="scan-log">{ICON_SCAN}Scan</button><button type="button" class="mini" data-a="one-off">{ICON_PLUS}One-off</button></span></div><label class="search">{ICON_SEARCH}<input id="food-q" data-i="food-q" type="search" placeholder="Search foods" autocomplete="off" value="{}"></label><div class="chips" id="fchips">{}</div>"#,
+        r#"<section class="grp"><div class="ghead"><span>Food</span><span class="acts"><button type="button" class="mini" data-a="scan-log">{ICON_SCAN}Scan</button><button type="button" class="mini" data-a="new-food-log">{ICON_PLUS}New</button></span></div><label class="search">{ICON_SEARCH}<input id="food-q" data-i="food-q" type="search" placeholder="Search foods" autocomplete="off" value="{}"></label><div class="chips" id="fchips">{}</div>"#,
         esc(&st.food_q),
         food_chips(st)
     );
@@ -152,7 +152,7 @@ fn day_view(st: &State) -> String {
                 esc(&e.id),
                 time::fmt_hm(e.at),
                 esc(&e.food),
-                if e.is_one_off() && e.unit == Unit::Pc && e.qty == 1.0 { String::new() } else { e.unit.qty_label(e.qty) },
+                if e.is_one_off() && e.unit == "pc" && e.qty == 1.0 { String::new() } else { measure_label(e.qty, &e.unit) },
                 kc(e.n.kcal),
                 gr(e.n.protein),
                 gr(e.n.carbs),
@@ -164,7 +164,7 @@ fn day_view(st: &State) -> String {
     o.push_str("</section>");
     // Sport.
     o.push_str(r#"<section class="grp"><div class="ghead"><span>Sport</span><span class="acts">"#);
-    w!(o, r#"<button type="button" class="mini" data-a="adhoc">{ICON_PLUS}Ad hoc</button></span></div><div class="chips">"#);
+    w!(o, r#"<button type="button" class="mini" data-a="new-act-log">{ICON_PLUS}New</button></span></div><div class="chips">"#);
     let quick = st.quick_activities();
     if quick.is_empty() {
         o.push_str(r#"<span class="hint">Add activities in the Sport tab.</span>"#);
@@ -207,23 +207,24 @@ pub fn food_chips(st: &State) -> String {
     let q = st.food_q.trim();
     let list: Vec<&Food> = if q.is_empty() { st.quick_foods() } else { st.search_foods(q).into_iter().take(30).collect() };
     for f in &list {
+        let (qty, m) = f.default_amount();
         w!(
             o,
-            r#"<button type="button" class="chip{}" data-a="qf" data-id="{}">{}<small>{}</small></button>"#,
+            r#"<button type="button" class="chip{}" data-a="qf" data-id="{}">{}<small>{} · {}</small></button>"#,
             if f.pinned { " pinned" } else { "" },
             esc(&f.id),
             esc(&f.name),
-            kc(f.nutr_for(f.default_qty).kcal)
+            esc(&measure_label(qty, &m)),
+            kc(f.nutr_for(qty, &m).kcal)
         );
     }
     if q.is_empty() {
         if list.is_empty() && st.data.foods.is_empty() {
-            o.push_str(r#"<span class="hint">No foods yet: add some in the Foods tab, or log a one-off.</span>"#);
+            o.push_str(r#"<span class="hint">No foods yet: tap New, or Scan a pack.</span>"#);
         } else if list.is_empty() {
             o.push_str(r#"<span class="hint">Search, or pin foods with ★ in Foods: pinned and most-logged foods show here.</span>"#);
         }
     } else {
-        w!(o, r#"<button type="button" class="chip ghost" data-a="one-off" data-v="{0}">{ICON_PLUS}One-off “{0}”</button>"#, esc(q));
         w!(o, r#"<button type="button" class="chip ghost" data-a="new-food-log" data-v="{0}">{ICON_PLUS}New food “{0}”</button>"#, esc(q));
     }
     o
@@ -331,7 +332,7 @@ pub fn dict_rows(st: &State) -> String {
             r#"<div class="tr" data-a="edit-food" data-id="{0}" role="button" tabindex="0"><span class="n">{1}</span><span class="u">{2}</span><span>{3}</span><span>{4}</span><span>{5}</span><span>{6}</span><span>{7}</span><button type="button" class="pin" data-a="pin-food" data-id="{0}" aria-pressed="{8}" aria-label="Pin">{9}</button></div>"#,
             esc(&f.id),
             esc(&f.name),
-            if f.unit == Unit::Pc { "pc".to_string() } else { format!("100{}", f.unit.code()) },
+            if f.unit == Unit::Pc { "pc".to_string() } else { format!("100 {}", f.unit.code()) },
             kc(f.per.kcal),
             gr(f.per.protein),
             gr(f.per.carbs),
@@ -495,40 +496,43 @@ pub fn dialog(st: &State) -> String {
         Dlg::Entry { id, food_id } => {
             let old = id.as_deref().and_then(|id| data.food_log.iter().find(|e| e.id == id));
             let food = data.food(food_id);
-            let (name, unit, qty, at) = match (old, food) {
-                (Some(e), _) => (e.food.clone(), e.unit, e.qty, e.at),
-                (None, Some(f)) => (f.name.clone(), f.unit, f.default_qty, st.view_now()),
-                (None, None) => ("?".into(), Unit::G, 0.0, st.view_now()),
+            let (measures, measure) = st.entry_measures(id.as_deref(), food_id);
+            let (name, qty, at) = match (old, food) {
+                (Some(e), _) => (e.food.clone(), e.qty, e.at),
+                (None, Some(f)) => (f.name.clone(), f.default_amount().0, st.view_now()),
+                (None, None) => ("?".into(), 0.0, st.view_now()),
             };
             o.push_str(&dlg_head(&name));
             o.push_str(r#"<div class="fg">"#);
             o.push_str(&when_fields(at, ""));
-            w!(
-                o,
-                r#"<label class="fl w2">Quantity<span class="iu"><input id="f-qty" data-i="f-qty" inputmode="decimal" value="{}"><i>{}</i></span></label>"#,
-                field_num(qty, false),
-                if unit == Unit::Pc { "pieces" } else { unit.code() }
-            );
-            o.push_str("</div>");
-            let n = st.entry_nutr(id.as_deref(), food_id, qty).unwrap_or_default();
-            w!(o, r#"<p class="prev" id="f-prev">{}</p>"#, nutr_line(&n));
-            o.push_str(&dlg_foot(old.is_some(), "Save"));
-        }
-        Dlg::OneOff { id, name } => {
-            let old = id.as_deref().and_then(|id| data.food_log.iter().find(|e| e.id == id));
-            o.push_str(&dlg_head(if old.is_some() { "One-off" } else { "New one-off" }));
-            w!(
-                o,
-                r#"<div class="fg"><label class="fl w4">What<input id="f-name" value="{}" placeholder="e.g. Restaurant burger"></label>"#,
-                esc(old.map(|e| e.food.as_str()).unwrap_or(name))
-            );
-            o.push_str(&when_fields(old.map(|e| e.at).unwrap_or_else(|| st.view_now()), ""));
-            o.push_str(r#"</div><div class="fg g5">"#);
-            o.push_str(&nutr_fields(old.map(|e| &e.n)));
-            o.push_str("</div>");
-            if old.map(|e| e.food_id.is_empty()).unwrap_or(true) {
-                o.push_str(r#"<label class="cb"><input type="checkbox" id="f-keep">Also keep it in Foods (as 1 piece)</label>"#);
+            if measures.len() > 1 {
+                w!(
+                    o,
+                    r#"<label class="fl w2">Quantity<input id="f-qty" data-i="f-qty" inputmode="decimal" value="{}"></label><label class="fl w2">Of<select id="f-qu" data-i="f-qu">"#,
+                    field_num(qty, false)
+                );
+                for m in &measures {
+                    let label = match (m.as_str(), food) {
+                        ("g" | "ml", _) => m.clone(),
+                        ("pc", _) => "pieces".into(),
+                        (_, Some(f)) => format!("{m} ({} {})", fmt_qty(f.size_of(m).unwrap_or(0.0)), f.unit.code()),
+                        _ => m.clone(),
+                    };
+                    w!(o, r#"<option value="{}"{}>{}</option>"#, esc(m), if *m == measure { " selected" } else { "" }, esc(&label));
+                }
+                o.push_str("</select></label>");
+            } else {
+                w!(
+                    o,
+                    r#"<label class="fl w2">Quantity<span class="iu"><input id="f-qty" data-i="f-qty" inputmode="decimal" value="{}"><i>{}</i></span></label>"#,
+                    field_num(qty, false),
+                    esc(if measure == "pc" { "pieces" } else { &measure })
+                );
             }
+            o.push_str("</div>");
+            let n = st.entry_nutr(id.as_deref(), food_id, qty, &measure).unwrap_or_default();
+            w!(o, r#"<p class="prev" id="f-prev">{}</p>"#, nutr_line(&n));
+            o.push_str(r#"<p class="note">The values follow the quantity. To change them, edit the food in the Foods tab.</p>"#);
             o.push_str(&dlg_foot(old.is_some(), "Save"));
         }
         Dlg::Sport { id, activity_id } => {
@@ -536,41 +540,48 @@ pub fn dialog(st: &State) -> String {
             let act = data.activity(activity_id);
             let mins = old.map(|e| e.minutes).or(act.map(|a| a.default_min)).unwrap_or(60.0);
             let start = old.map(|e| e.start).unwrap_or_else(|| st.sport_start_for(mins));
-            let kcal = old.map(|e| e.kcal).or(act.map(|a| a.kcal_for(mins).round()));
-            let adhoc = old.map(|e| e.activity_id.is_empty()).unwrap_or(act.is_none());
-            let title = old.map(|e| e.activity.clone()).or(act.map(|a| a.name.clone())).unwrap_or_else(|| "Ad hoc sport".into());
+            let title = old.map(|e| e.activity.clone()).or(act.map(|a| a.name.clone())).unwrap_or_else(|| "?".into());
             o.push_str(&dlg_head(&title));
-            o.push_str(r#"<div class="fg">"#);
-            if adhoc {
-                w!(
-                    o,
-                    r#"<label class="fl w4">Activity<input id="f-name" value="{}" placeholder="e.g. Hike"></label>"#,
-                    esc(old.map(|e| e.activity.as_str()).unwrap_or(""))
-                );
-            }
             w!(
                 o,
-                r#"<label class="fl w2">Duration<span class="iu"><input id="f-min" data-i="f-min" inputmode="decimal" value="{}"><i>min</i></span></label><label class="fl w2">Total kcal<input id="f-kcal" data-i="f-kcal" inputmode="decimal" value="{}"></label>"#,
-                field_num(mins, false),
-                kcal.map(|k| field_num(k, false)).unwrap_or_default()
+                r#"<div class="fg"><label class="fl w2">Duration<span class="iu"><input id="f-min" data-i="f-min" inputmode="decimal" value="{}"><i>min</i></span></label><span class="w2"></span>"#,
+                field_num(mins, false)
             );
             o.push_str(&when_fields(start, "Start"));
             o.push_str("</div>");
-            o.push_str(r#"<p class="note">Start follows “now − duration” until you change it. Kcal: everything burnt during the session, basal included.</p>"#);
-            if adhoc && old.is_none() {
-                o.push_str(r#"<label class="cb"><input type="checkbox" id="f-keep">Also keep it in Sport activities</label>"#);
-            }
+            let k = st.sport_kcal(id.as_deref(), activity_id, mins).unwrap_or(0.0);
+            w!(o, r#"<p class="prev" id="f-prev">{}</p>"#, sport_line(k, mins));
+            o.push_str(r#"<p class="note">Start follows “now − duration” until you change it. The kcal follow the duration; to change the rate, edit the activity in the Sport tab.</p>"#);
             o.push_str(&dlg_foot(old.is_some(), "Save"));
         }
         Dlg::Food { id, prefill, then_log } => {
             let old = id.as_deref().and_then(|id| data.food(id));
-            let (name, unit, per, dq, pinned, barcode) = match (old, prefill) {
-                (Some(f), _) => (f.name.clone(), f.unit, Some(f.per), f.default_qty, f.pinned, f.barcode.clone()),
+            let (name, unit, per, (dq, dm), pinned, barcode, portions) = match (old, prefill) {
+                (Some(f), _) => (
+                    f.name.clone(),
+                    f.unit,
+                    Some(f.per),
+                    f.default_amount(),
+                    f.pinned,
+                    f.barcode.clone(),
+                    f.portions.iter().map(|p| (p.name.clone(), p.size)).collect::<Vec<_>>(),
+                ),
                 (None, Some(p)) => {
-                    let dq = if p.qty > 0.0 { p.qty } else if p.unit == Unit::Pc { 1.0 } else { 100.0 };
-                    (p.name.clone(), p.unit, Some(p.per), dq, false, p.code.clone())
+                    let ps: Vec<(String, f64)> = if p.portion > 0.0 && p.unit != Unit::Pc {
+                        let n = p.portion_name.trim().to_lowercase();
+                        vec![(if n.is_empty() { "portion".into() } else { n }, p.portion)]
+                    } else {
+                        Vec::new()
+                    };
+                    let amount = match ps.first() {
+                        Some((n, _)) => (1.0, n.clone()),
+                        None if p.unit == Unit::Pc => (1.0, "pc".into()),
+                        None => (100.0, p.unit.code().to_string()),
+                    };
+                    let per = if p.per == Nutr::default() { None } else { Some(p.per) };
+                    (p.name.clone(), p.unit, per, amount, false, p.code.clone(), ps)
                 }
-                (None, None) => (String::new(), Unit::G, None, 100.0, false, String::new()),
+                (None, None) => (String::new(), Unit::G, None, (100.0, "g".into()), false, String::new(), Vec::new()),
             };
             o.push_str(&dlg_head(if old.is_some() { "Food" } else if *then_log { "New food, then log it" } else { "New food" }));
             w!(
@@ -579,29 +590,44 @@ pub fn dialog(st: &State) -> String {
                 esc(&name),
                 off_results(st)
             );
-            o.push_str(r#"<div class="fg"><label class="fl w2">Unit<select id="f-unit" data-i="f-unit">"#);
-            for (u, label) in [(Unit::G, "grams"), (Unit::Ml, "millilitres"), (Unit::Pc, "pieces")] {
-                w!(o, r#"<option value="{}"{}>{label}</option>"#, u.code(), if u == unit { " selected" } else { "" });
-            }
             w!(
                 o,
-                r#"</select></label><label class="fl w2">Usual quantity<span class="iu"><input id="f-dq" inputmode="decimal" value="{}"><i id="f-dqu">{}</i></span></label></div><div class="sub">Values <span id="f-basis">per {}</span></div><div class="fg g5">"#,
-                field_num(dq, false),
-                unit.code(),
+                r#"<div class="fg"><label class="fl w2">Measured in<select id="f-unit" data-i="f-unit">{}</select></label></div><div class="sub">Values <span id="f-basis">per {}</span></div><div class="fg g5">"#,
+                unit_options(unit),
                 unit.basis()
             );
             o.push_str(&nutr_fields(per.as_ref()));
+            o.push_str(r#"</div><div class="sub">Portions · e.g. slice = 25 g</div><div class="fg">"#);
+            let suffix = if unit == Unit::Pc { "" } else { unit.code() };
+            let rows = (portions.len() + 2).min(crate::state::PN.len());
+            for i in 0..rows {
+                let (pn, pq) = portions.get(i).cloned().unwrap_or_default();
+                w!(
+                    o,
+                    r#"<label class="fl w2">Portion<input id="f-pn-{i}" data-i="f-pn" value="{}" placeholder="{}"></label><label class="fl w2">Size<span class="iu"><input id="f-pq-{i}" inputmode="decimal" value="{}"><i id="f-pu-{i}">{suffix}</i></span></label>"#,
+                    esc(&pn),
+                    if i == 0 { "e.g. slice" } else { "" },
+                    field_num(pq, true)
+                );
+            }
+            let names: Vec<String> = portions.iter().map(|p| p.0.clone()).collect();
             w!(
                 o,
-                r#"</div><div class="fg"><label class="fl w2">Barcode<input id="f-barcode" inputmode="numeric" value="{}"></label><label class="cb w2"><input type="checkbox" id="f-pin"{}>Pinned (one-tap button)</label></div>"#,
+                r#"</div><div class="fg"><label class="fl w2">Usual amount<input id="f-dq" inputmode="decimal" value="{}"></label><label class="fl w2">Of<select id="f-dqu">{}</select></label></div>"#,
+                field_num(dq, false),
+                measure_options(unit, &names, &dm)
+            );
+            w!(
+                o,
+                r#"<div class="fg"><label class="fl w2">Barcode<input id="f-barcode" inputmode="numeric" value="{}"></label><label class="cb w2"><input type="checkbox" id="f-pin"{}>Pinned (one-tap button)</label></div>"#,
                 esc(&barcode),
                 if pinned { " checked" } else { "" }
             );
             o.push_str(&dlg_foot(old.is_some(), if *then_log { "Save and log" } else { "Save" }));
         }
-        Dlg::Activity { id } => {
+        Dlg::Activity { id, then_log } => {
             let old = id.as_deref().and_then(|id| data.activity(id));
-            o.push_str(&dlg_head(if old.is_some() { "Activity" } else { "New activity" }));
+            o.push_str(&dlg_head(if old.is_some() { "Activity" } else if *then_log { "New activity, then log it" } else { "New activity" }));
             w!(
                 o,
                 r#"<div class="fg"><label class="fl w4">Name<input id="f-name" value="{}"></label><label class="fl w2">Total kcal per hour<input id="f-kph" inputmode="decimal" value="{}"></label><label class="fl w2">Usual duration<span class="iu"><input id="f-dmin" inputmode="decimal" value="{}"><i>min</i></span></label><label class="cb w4"><input type="checkbox" id="f-pin"{}>Pinned (one-tap button)</label></div>"#,
@@ -610,7 +636,8 @@ pub fn dialog(st: &State) -> String {
                 field_num(old.map(|a| a.default_min).unwrap_or(60.0), false),
                 if old.map(|a| a.pinned).unwrap_or(false) { " checked" } else { "" }
             );
-            o.push_str(&dlg_foot(old.is_some(), "Save"));
+            o.push_str(r#"<p class="note">Everything burnt in an hour of it, basal included: about MET × your weight in kg (brisk walk 4.3, easy cycling 6.8, running 10 km/h 9.8; at 75 kg, running ≈ 735 kcal/h).</p>"#);
+            o.push_str(&dlg_foot(old.is_some(), if *then_log { "Save and log" } else { "Save" }));
         }
         Dlg::Scan { .. } => {
             o.push_str(&dlg_head("Scan a barcode or QR code"));
@@ -622,6 +649,50 @@ pub fn dialog(st: &State) -> String {
     }
     o.push_str("</form>");
     o
+}
+
+/// The options of the food dialog's unit select: grams or millilitres, and pieces only for a food already
+/// counted that way (new foods always get values per 100 g or 100 ml).
+pub fn unit_options(unit: Unit) -> String {
+    let mut o = String::new();
+    for (u, label) in [(Unit::G, "grams"), (Unit::Ml, "millilitres"), (Unit::Pc, "pieces (no weight)")] {
+        if u != Unit::Pc || unit == Unit::Pc {
+            w!(o, r#"<option value="{}"{}>{label}</option>"#, u.code(), if u == unit { " selected" } else { "" });
+        }
+    }
+    o
+}
+
+/// The options of the "usual amount of" select: the unit, then each named portion.
+pub fn measure_options(unit: Unit, names: &[String], selected: &str) -> String {
+    let mut seen: Vec<String> = Vec::new();
+    if unit != Unit::Pc {
+        for n in names.iter().map(|n| n.trim()) {
+            if !n.is_empty() && !matches!(norm_measure(n).as_str(), "g" | "ml" | "pc") && !seen.iter().any(|s| s.eq_ignore_ascii_case(n)) {
+                seen.push(n.to_string());
+            }
+        }
+    }
+    let sel = seen.iter().position(|n| n.eq_ignore_ascii_case(selected.trim()));
+    let mut o = format!(
+        r#"<option value="{}"{}>{}</option>"#,
+        unit.code(),
+        if sel.is_none() { " selected" } else { "" },
+        if unit == Unit::Pc { "pieces" } else { unit.code() }
+    );
+    for (i, n) in seen.iter().enumerate() {
+        w!(o, r#"<option value="{0}"{1}>{0}</option>"#, esc(n), if sel == Some(i) { " selected" } else { "" });
+    }
+    o
+}
+
+/// The kcal of a sport session and the rate behind them.
+pub fn sport_line(kcal: f64, minutes: f64) -> String {
+    if minutes > 0.0 {
+        format!("<b>{}</b> kcal · {} kcal/h", kc(kcal), kc(kcal * 60.0 / minutes))
+    } else {
+        format!("<b>{}</b> kcal", kc(kcal))
+    }
 }
 
 pub fn off_results(st: &State) -> String {
@@ -673,11 +744,10 @@ mod tests {
         }
         for d in [
             Dlg::Entry { id: Some("id1".into()), food_id: "r".into() },
-            Dlg::OneOff { id: None, name: "x".into() },
             Dlg::Sport { id: None, activity_id: "a".into() },
-            Dlg::Sport { id: None, activity_id: String::new() },
             Dlg::Food { id: Some("r".into()), prefill: None, then_log: false },
-            Dlg::Activity { id: None },
+            Dlg::Food { id: None, prefill: Some(crate::off::OffItem { portion: 30.0, ..Default::default() }), then_log: true },
+            Dlg::Activity { id: None, then_log: true },
             Dlg::Scan { then_log: true },
         ] {
             st.open(d);

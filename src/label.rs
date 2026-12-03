@@ -27,6 +27,7 @@ nutrition table, sometimes with the front of the pack. Fill every field from wha
 - kcal: energy in kcal. If only kJ is printed, divide by 4.184.
 - carbs is total carbohydrate as printed (not only sugars); fibre is dietary fibre. A value that is not printed is 0; \"traces\" or \"<0.5\" count as the number shown, or 0 for traces.
 - portion: the size of one portion or piece in g or ml when printed (e.g. \"1 biscuit = 12.5 g\"), else 0.
+- portion_name: what one portion is, in one or two words of the pack's language, singular (\"biscuit\", \"tranche\", \"bowl\"); \"portion\" if the pack does not say; empty when portion is 0.
 - name: the product name and brand as printed on the pack, if visible, else an empty string. Keep the pack's language.
 - barcode: the digits printed under a barcode, if visible, else an empty string.
 - readable: false when the photo shows no legible nutrition values.";
@@ -41,9 +42,10 @@ fn schema() -> Value {
             "basis": {"type": "string", "enum": ["100g", "100ml", "piece"]},
             "kcal": num, "protein": num, "carbs": num, "fat": num, "fibre": num,
             "portion": num,
+            "portion_name": {"type": "string"},
             "barcode": {"type": "string"}
         },
-        "required": ["readable", "name", "basis", "kcal", "protein", "carbs", "fat", "fibre", "portion", "barcode"],
+        "required": ["readable", "name", "basis", "kcal", "protein", "carbs", "fat", "fibre", "portion", "portion_name", "barcode"],
         "additionalProperties": false
     })
 }
@@ -155,18 +157,25 @@ pub fn parse_response(status: u16, text: &str) -> Result<(OffItem, Usage), Strin
     if r.get("readable") == Some(&Value::Bool(false)) {
         return Err("no legible nutrition table in this photo: get closer, with the table filling the frame".into());
     }
-    let unit = match r.get("basis").and_then(Value::as_str) {
+    let mut unit = match r.get("basis").and_then(Value::as_str) {
         Some("100ml") => Unit::Ml,
         Some("piece") => Unit::Pc,
         _ => Unit::G,
     };
     let portion = f("portion");
+    let mut per = Nutr { kcal: f("kcal"), protein: f("protein"), carbs: f("carbs"), fat: f("fat"), fibre: f("fibre") };
+    if unit == Unit::Pc && portion > 0.0 {
+        // Only per-portion values printed, but the portion's weight too: store per 100 g like the rest.
+        per = per.scale(100.0 / portion);
+        unit = Unit::G;
+    }
     let item = OffItem {
         code: r.get("barcode").and_then(Value::as_str).and_then(gtin_from_scan).unwrap_or_default(),
         name: r.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string(),
-        per: Nutr { kcal: f("kcal"), protein: f("protein"), carbs: f("carbs"), fat: f("fat"), fibre: f("fibre") },
+        per,
         unit,
-        qty: if unit == Unit::Pc { 1.0 } else { portion },
+        portion: if unit == Unit::Pc { 0.0 } else { portion },
+        portion_name: r.get("portion_name").and_then(Value::as_str).unwrap_or("").trim().to_string(),
     };
     Ok((item, used))
 }
@@ -201,11 +210,11 @@ mod tests {
     #[test]
     fn reads_the_answer() {
         let ans = json!({"readable": true, "name": "Biscuits au chocolat", "basis": "100g", "kcal": 489, "protein": 6.2,
-            "carbs": 63, "fat": 23, "fibre": 3.1, "portion": 12.5, "barcode": "3 017620 422003"});
+            "carbs": 63, "fat": 23, "fibre": 3.1, "portion": 12.5, "portion_name": "biscuit", "barcode": "3 017620 422003"});
         let (it, u) = parse_response(200, &reply(ans)).unwrap();
         assert_eq!(it.name, "Biscuits au chocolat");
         assert_eq!(it.unit, Unit::G);
-        assert_eq!(it.qty, 12.5);
+        assert_eq!((it.portion, it.portion_name.as_str()), (12.5, "biscuit"));
         assert_eq!(it.per.kcal, 489.0);
         assert_eq!(it.code, "3017620422003");
         assert_eq!((u.input, u.output), (2000, 500));
@@ -213,12 +222,17 @@ mod tests {
         assert_eq!(u.describe(), "Claude Opus 5.5, 2000 + 500 tokens ≈ 1.8 ¢");
 
         let piece = json!({"readable": true, "name": "", "basis": "piece", "kcal": 95, "protein": 1, "carbs": 20,
-            "fat": 1, "fibre": 0, "portion": 25, "barcode": ""});
+            "fat": 1, "fibre": 0, "portion": 25, "portion_name": "bar", "barcode": ""});
         let (it, _) = parse_response(200, &reply(piece)).unwrap();
-        assert_eq!((it.unit, it.qty, it.code.as_str()), (Unit::Pc, 1.0, ""));
+        assert_eq!((it.unit, it.portion, it.code.as_str()), (Unit::G, 25.0, ""));
+        assert_eq!(it.per.kcal, 380.0);
+        let piece = json!({"readable": true, "name": "", "basis": "piece", "kcal": 95, "protein": 1, "carbs": 20,
+            "fat": 1, "fibre": 0, "portion": 0, "portion_name": "", "barcode": ""});
+        let (it, _) = parse_response(200, &reply(piece)).unwrap();
+        assert_eq!((it.unit, it.portion), (Unit::Pc, 0.0));
 
         let none = json!({"readable": false, "name": "", "basis": "100g", "kcal": 0, "protein": 0, "carbs": 0,
-            "fat": 0, "fibre": 0, "portion": 0, "barcode": ""});
+            "fat": 0, "fibre": 0, "portion": 0, "portion_name": "", "barcode": ""});
         assert!(parse_response(200, &reply(none)).unwrap_err().contains("no legible"));
     }
 

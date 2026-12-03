@@ -15,13 +15,15 @@ A **day runs from 04:00 to 04:00**: an entry at `2026-12-04T01:30:00` belongs to
 |---|---|
 | `food_log` | `id, datetime, food_id, food, quantity, unit, kcal, protein, carbs, fat, fibre` |
 | `sport_log` | `id, start, minutes, activity_id, activity, kcal` |
-| `foods` | `id, name, unit, kcal, protein, carbs, fat, fibre, default_qty, pinned, barcode` |
+| `foods` | `id, name, unit, kcal, protein, carbs, fat, fibre, default_qty, default_portion, pinned, barcode` |
+| `portions` | `id, food_id, food, portion, size` |
 | `activities` | `id, name, kcal_per_hour, default_min, pinned` |
 | `settings` | `key, value` (`maintenance_kcal`, `sleep_from`, `sleep_to`, `sleep_ratio`) |
 
-- `unit` is `g`, `ml` or `pc` (piece).
-- In `foods`, the nutrition values are **per 100 g / 100 ml, or per piece** for `pc`. `default_qty` is the usual quantity, in the same unit.
-- In `food_log`, `kcal…fibre` are the **totals for that quantity**, copied when the row was logged. `food_id` is the `foods` id, or empty for a one-off.
+- In `foods`, `unit` is `g` or `ml` and the nutrition values are **per 100 g / 100 ml**. (A few foods from before portions may have `pc`: values per piece.)
+- `portions` gives named amounts of a food, in its unit: `Baguette · piece · 250`, `Baguette · slice · 25`. `food_id` links it to the food; `food` repeats the name for reading.
+- The usual amount of a food is `default_qty` of `default_portion` (e.g. 1 × `piece`), or `default_qty` g/ml when `default_portion` is empty.
+- In `food_log`, `unit` is `g`, `ml`, or the name of one of the food's portions (`quantity` 3, `unit` `slice`); old rows may say `pc`. `kcal…fibre` are the **totals for that quantity**, copied when the row was logged. `food_id` is the `foods` id (empty only on old one-off rows).
 - In `sport_log`, `kcal` is the **total** burnt during the session, basal included, and `start` is when it began.
 - `activities.kcal_per_hour` is also a total, basal included.
 - `pinned` is `x` or empty.
@@ -45,7 +47,7 @@ Always follow redirects (`curl -L`). Send POST bodies as `text/plain`.
 ```bash
 curl -sL "$URL?key=$KEY"
 ```
-→ `{"ok":true,"tables":{"foods":[…],"activities":[…],"food_log":[…],"sport_log":[…],"settings":[…]}}`. Each row is an object keyed by column name. It always returns **everything**; filter afterwards.
+→ `{"ok":true,"tables":{"foods":[…],"portions":[…],"activities":[…],"food_log":[…],"sport_log":[…],"settings":[…]}}`. Each row is an object keyed by column name. It always returns **everything**; filter afterwards.
 
 ### WRITE (create, update, delete)
 ```bash
@@ -54,7 +56,7 @@ curl -sL -X POST -H "Content-Type: text/plain" --data @ops.json "$URL"
 with `ops.json`:
 ```json
 {"key":"<KEY>","ops":[
-  {"op":"put","table":"food_log","row":{"id":"<new uuid4>","datetime":"2026-12-03T13:05:00","food_id":"","food":"apple","quantity":1,"unit":"pc","kcal":95,"protein":0.5,"carbs":25,"fat":0.3,"fibre":4.4}},
+  {"op":"put","table":"food_log","row":{"id":"<new uuid4>","datetime":"2026-12-03T13:05:00","food_id":"<apple's id>","food":"Apple","quantity":1,"unit":"piece","kcal":94,"protein":0.5,"carbs":24.8,"fat":0.4,"fibre":4.3}},
   {"op":"del","table":"food_log","id":"<existing id>"}
 ]}
 ```
@@ -74,19 +76,21 @@ with `ops.json`:
 ## 5. Adding food
 1. Resolve the **datetime** (explicit date/time; "just now" → now; meal words → breakfast 08:00, lunch 12:30, snack 15:00, dinner 19:30, stated in the confirmation; otherwise ask).
 2. Look the food up in `foods` (case-insensitive, by name). If it matches:
-   - quantity: as stated, otherwise the food's `default_qty`;
-   - totals: values × quantity / 100 for `g`/`ml`, values × quantity for `pc`;
-   - `food_id` = the food's id, `food` = its name, `unit` = its unit.
-3. If not in `foods`, it is a **one-off**: `food_id` empty, `quantity` 1, `unit` `pc`, and totals you estimate from general knowledge. Say they are estimates.
-4. Confirm, for example: `2026-12-03T13:05:00 — Skyr natural, 150 g — 95 kcal, P 16.5 C 6 F 0.3 Fi 0. OK?`
-5. One POST with one `put` per entry.
+   - amount: as stated ("2 slices" → 2 of the food's `slice` portion; "80 g" → 80 `g`), otherwise its usual amount (`default_qty` of `default_portion`);
+   - grams (or ml) = quantity × the portion's `size`, or the quantity itself for `g`/`ml`;
+   - totals: values × grams / 100 (for an old `pc` food: values × quantity);
+   - `food_id` = the food's id, `food` = its name, `unit` = `g`/`ml` or the portion name as written in `portions`.
+   - A portion the food does not have (e.g. "a bowl" of rice with no `bowl`): ask for the weight, or log it in grams.
+3. If not in `foods`, **create the food first**, never a log row with typed-in totals: a `foods` row with values **per 100 g** (or 100 ml for drinks) from the label or general knowledge, and a `portions` row for the amount the user means (e.g. `piece` = 120 g). Say which values are estimates. Then log it as in step 2.
+4. Confirm, for example: `2026-12-03T13:05:00 — Baguette, 3× slice (75 g) — 206 kcal, P 7 C 42 F 1 Fi 2.2. OK?`
+5. One POST with one `put` per row.
 
 ## 6. Adding sport
-Resolve `start`, `minutes` and `kcal`. If the activity is in `activities`, `kcal` = `kcal_per_hour` × minutes / 60 unless the user gives a figure, and `activity_id` is the activity's id. If only an end ("I just ran 45 min") is known, `start` = end − duration. Confirm, then `put` into `sport_log`.
+Resolve `start` and `minutes`; `kcal` always follows: `kcal_per_hour` × minutes / 60, and `activity_id` is the activity's id. If the activity is not in `activities`, create it first with its total kcal per hour (about MET × the user's weight in kg; say it is an estimate). If only an end ("I just ran 45 min") is known, `start` = end − duration. Confirm, then `put` into `sport_log`.
 
 ## 7. Deleting and editing
 - **Delete:** fresh READ → find the candidates → list them with id, datetime, name, quantity and kcal → if more than one could match, ask → confirm → `del`.
-- **Edit:** fresh READ → `put` with the same id and only the changed columns. When the quantity changes, rescale the totals: new = old × new_qty / old_qty.
+- **Edit:** fresh READ → `put` with the same id and only the changed columns. When the quantity changes, rescale the totals: new = old × new_amount / old_amount (in grams when the unit changes between `g` and a portion). Same for sport: kcal = old kcal × new minutes / old minutes.
 
 ## 8. Reading and analysis
 - Filter by app day (04:00 → 04:00), name, and so on, after the READ.

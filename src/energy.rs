@@ -209,7 +209,7 @@ mod tests {
                 food_id: String::new(),
                 food: "x".into(),
                 qty: 1.0,
-                unit: crate::model::Unit::Pc,
+                unit: "pc".into(),
                 n: Nutr { kcal, ..Nutr::default() },
             });
         }

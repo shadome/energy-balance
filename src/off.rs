@@ -6,7 +6,7 @@ use serde_json::Value;
 
 pub const PRODUCT_URL: &str = "https://world.openfoodfacts.org/api/v2/product/";
 pub const SEARCH_URL: &str = "https://search.openfoodfacts.org/search";
-const FIELDS: &str = "code,product_name,brands,nutriments";
+const FIELDS: &str = "code,product_name,brands,nutriments,serving_quantity,serving_quantity_unit";
 
 /// A food found elsewhere (Open Food Facts, or a label photo), used to fill the food form.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -16,8 +16,9 @@ pub struct OffItem {
     /// Values per 100 g, per 100 ml, or per piece.
     pub per: Nutr,
     pub unit: Unit,
-    /// Usual quantity, when known (0 otherwise).
-    pub qty: f64,
+    /// The size of one portion in g or ml, when known (0 otherwise), and what it is called ("slice", "biscuit").
+    pub portion: f64,
+    pub portion_name: String,
 }
 
 /// The product number (GTIN) in what a camera read or a person typed: a plain EAN/UPC barcode,
@@ -109,7 +110,8 @@ fn item(p: &Value) -> Option<OffItem> {
             fibre: f(n, "fiber_100g").unwrap_or(0.0),
         },
         unit: Unit::G,
-        qty: 0.0,
+        portion: f(p, "serving_quantity").filter(|q| *q > 0.0 && *q < 5000.0).unwrap_or(0.0),
+        portion_name: String::new(),
     })
 }
 
@@ -142,6 +144,9 @@ mod tests {
         assert_eq!(it.name, "Nutella (Ferrero)");
         assert_eq!(it.code, "3017624010701");
         assert_eq!(it.per.kcal, 539.0);
+        assert_eq!(it.portion, 0.0);
+        let p = json!({"status":1,"product":{"product_name":"Pain de mie","serving_quantity":"27.5","nutriments":{"energy-kcal_100g":263}}});
+        assert_eq!(parse_product(&p, "1").unwrap().portion, 27.5);
         assert!(parse_product(&json!({"status":0}), "1").is_none());
         let s = json!({"hits":[
             {"code":"1","brands":["skyr"],"product_name":"Skyr citron","nutriments":{"energy-kcal_100g":89.0,"proteins_100g":8.9}},

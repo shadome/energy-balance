@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Energy Balance</title>
+<meta name="description" content="Food and sport log with an eaten-versus-burnt day chart, kept in a Google Sheet.">
+<meta name="theme-color" content="#161826">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Energy">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preload" href="fonts/big-shoulders-display.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css?v=b0557fa1a8">
+</head>
+<body>
+<div id="app" class="app"><p class="boot">Loading…</p></div>
+<div id="toast"></div>
+<dialog id="dlg" class="dlg"></dialog>
+<script type="module">
+// The whole app is Rust compiled to WebAssembly; this only loads it and the offline service worker.
+import init from './pkg/energy_balance.js?v=b0557fa1a8';
+init({ module_or_path: './pkg/energy_balance_bg.wasm?v=b0557fa1a8' })
+  .catch((e) => { document.getElementById('app').innerHTML = '<p class="boot">Could not start: ' + e + '</p>'; });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>

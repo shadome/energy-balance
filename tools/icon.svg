@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Energy Balance icon: burnt (orange, smooth) and eaten (blue, steps) climbing over a day. -->
+  <path d="M96 404H416" stroke="#4a4d58" stroke-width="14" stroke-linecap="round"/>
+  <path d="M104 388C170 376 214 340 270 268S370 150 408 118" fill="none" stroke="#e76624" stroke-width="32" stroke-linecap="round"/>
+  <path d="M104 388H176V316H262V236H340V168H408" fill="none" stroke="#338ced" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -1,0 +1,29 @@
+[package]
+name = "energy-balance"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde_json = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+  "Window", "Document", "Element", "HtmlElement", "HtmlInputElement", "HtmlSelectElement",
+  "HtmlDialogElement", "HtmlVideoElement", "Event", "EventTarget", "Storage", "Navigator", "Crypto", "Request", "RequestInit", "Response", "Headers",
+  "MediaDevices", "MediaStream", "MediaStreamTrack", "MediaStreamConstraints", "HtmlMediaElement",
+  "console", "DomRect", "Node", "NodeList", "MouseEvent",
+] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = false

@@ -1,0 +1,88 @@
+# Energy Balance
+
+A dense, one-hand food and sport log for Android, with a day chart of energy **eaten** against energy **burnt**. Your data lives in your own Google Sheet, so you can also edit it with any other tool.
+
+**Open it:** https://shadome.github.io/energy-balance/
+
+## Install on Android
+1. Open the address above in Chrome.
+2. Chrome menu ⋮ → **Install app** (or **Add to Home screen**).
+3. Start it from the home screen. It opens without the browser bar and works offline.
+
+## First setup: the Google Sheet (once)
+The app talks to your spreadsheet through a small Apps Script web app, [`apps-script/Code.gs`](apps-script/Code.gs).
+
+1. Open the spreadsheet that held the old food log, then **Extensions → Apps Script**.
+2. Replace the script's code with the contents of `apps-script/Code.gs` and save.
+3. Pick `setup` in the function list and press **Run**. Accept the permissions. It:
+   - renames the old log tab (columns `id, datetime, food, quantity`) to **archive**, without changing it;
+   - creates the tabs `foods`, `activities`, `food_log`, `sport_log` and `settings`;
+   - writes an **API key** to the execution log (View → Logs). Copy it.
+4. **Deploy → Manage deployments → ✎ Edit → Version: New version → Deploy** to keep the old URL, or **Deploy → New deployment → Web app** for a new one. Use *Execute as: Me* and *Who has access: Anyone*. Copy the URL ending in `/exec`.
+5. In the app, open ⚙, paste the URL and the key, then press **Save and sync**.
+
+If the script is not attached to the spreadsheet, add a script property `SHEET_ID` with the spreadsheet's id (Project settings → Script properties).
+
+The key is what protects the sheet: anyone who has both the URL and the key can read and change your log. To change the key, edit the `API_KEY` script property.
+
+## Using it
+- **Day**: what you ate and burnt for the day. A day runs from 04:00 to 04:00, so a midnight snack belongs to the evening before. Swipe your finger over the chart to read values at any time.
+  - **One tap on a food** logs its usual quantity now. The bar that pops up offers **Edit** (quantity, time) and **Undo**.
+  - **Search** finds any food of your list. If nothing matches, you can log a **one-off** (name and totals, optionally kept as a food) or create a **new food**.
+  - **Scan** reads a barcode with the camera. A food you already have is logged at once. An unknown one is looked up on Open Food Facts, and the form opens pre-filled.
+  - **Sport**: a tap on an activity asks for the duration and the start. The start follows *now − duration* until you change it. Kcal follows the activity's rate until you change it. **Ad hoc** is for one-time activities.
+  - Tap any logged row to change or delete it.
+- **Month**: each day shows its balance (eaten − burnt), the kcal eaten and the sport time. The coloured bar shows a surplus (blue) or a deficit (orange), and is full at 1000 kcal. Tap a day to open it.
+- **Foods / Sport**: your lists. ★ pins an item so it is always among the one-tap buttons. The rest of the buttons are your most-logged items of the last 30 days. **Look up** fills a food from Open Food Facts.
+- **⚙**: your maintenance kcal, sleep window and the sleep/awake ratio, plus the sheet connection.
+
+### How "burnt" is computed
+- **Maintenance** is what you burn on a day without sport (default 2200 kcal). It is spread over the day so that an hour asleep (01:00–09:00 by default) burns 0.65× an hour awake. The day adds up to exactly the maintenance figure.
+- **Sport** kcal are the *total* burnt during the session, basal included, as given by kcal/hour tables. Only the part above your basal rate for that time is added, spread over the session. The day view shows that part as "+N net".
+- For today, burnt is shown *so far* (solid line) and projected to 04:00 (dashed line). The balance uses the burnt-so-far figure.
+
+### Offline
+Everything you add is shown and kept on the phone at once, then sent to the sheet in the background. Changes made without signal wait (the top-right badge shows "N unsent") and go out when the connection is back. Edits made directly in the sheet are fetched when the app is opened, or with the badge / **Sync now**.
+
+## The sheet
+Edit it freely. Keep the header row, and keep datetimes as text in the form `2026-12-03T13:05:00`. A row added by hand without an `id` gets one on the next sync.
+
+| Tab | Columns |
+|---|---|
+| `foods` | `id, name, unit` (g, ml or pc), `kcal, protein, carbs, fat, fibre` (per 100 g / 100 ml, or per piece), `default_qty, pinned` (x or blank), `barcode` |
+| `activities` | `id, name, kcal_per_hour` (total, basal included), `default_min, pinned` |
+| `food_log` | `id, datetime, food_id` (blank for a one-off), `food, quantity, unit, kcal, protein, carbs, fat, fibre` (totals for that quantity) |
+| `sport_log` | `id, start, minutes, activity_id` (blank for ad hoc), `activity, kcal` (total) |
+| `settings` | `key, value`: `maintenance_kcal`, `sleep_from`, `sleep_to`, `sleep_ratio` |
+
+Each log row keeps its own kcal and macros, copied when it was logged, so editing a food later never rewrites the past. Extra columns you add are left alone.
+
+## Project layout
+| Path | What it is |
+|---|---|
+| `src/` | The app, in Rust compiled to WebAssembly. `web.rs` is the only browser-specific part; everything else is plain Rust with unit tests. |
+| `src/time.rs`, `model.rs`, `energy.rs` | Dates and the 04:00 day, the sheet rows, the energy curves |
+| `src/state.rs`, `view.rs`, `chart.rs` | What the app can do, the screens as HTML, the SVG day chart |
+| `src/off.rs` | Open Food Facts search and barcode lookup |
+| `web/` | Page shell, stylesheet, service worker, manifest, icons, fonts |
+| `apps-script/Code.gs` | The Google Sheets backend |
+| `skill/food-entries/SKILL.md` | Updated Claude skill for the new sheet layout |
+| `docs/` | The built app served by GitHub Pages (generated: do not edit) |
+| `tools/` | Browser test, Apps Script test, icon renderer |
+
+Crates: `wasm-bindgen`, `web-sys`, `js-sys`, `wasm-bindgen-futures` (the browser bridge) and `serde_json`. There is no UI framework.
+
+## Making a change
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130
+npm install -g binaryen          # optional: wasm-opt shrinks the app by ~45 %
+./build.sh                       # tests, then builds docs/
+```
+Commit and push. GitHub Pages (Settings → Pages → Deploy from branch `main`, folder `/docs`) republishes within a minute or two. Installed copies update the next time they are opened with a connection, then show the new version on the following start.
+
+Tests: `cargo test` (logic), `node tools/gs-test.js` (Apps Script against a fake sheet), and `node tools/e2e.js` (the built app in a phone-sized Chromium against a fake sheet; serve `docs/` on port 8765 first).
+
+## Credits
+- Product data from [Open Food Facts](https://world.openfoodfacts.org), Open Database License.
+- Fonts: Big Shoulders Display and Barlow Semi Condensed, SIL Open Font License.

@@ -1,0 +1,4 @@
+{
+  "endpoint_url": "https://script.google.com/macros/s/XXXXXXXX/exec",
+  "key": "the API_KEY logged by setup()"
+}

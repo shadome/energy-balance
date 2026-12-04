@@ -9,8 +9,6 @@ A dense, one-hand food and sport log for Android, with a day chart of energy **e
 2. Chrome menu ⋮ → **Install app**, or ⚙ Settings → App → **Install app** in the app. If that button stays off, Chrome does not find the page installable, and its menu only makes a shortcut.
 3. Start it from the home screen. It opens without the browser bar and works offline.
 
-Chrome has the app built on Google's servers and installs it through Google Play. If installing ends with only a home-screen shortcut (with a small Chrome badge), that step failed on the phone. The app's page itself is fine: Chrome's own install checks pass. Update Google Play Store, Google Play services and Chrome, delete the shortcut, and install again. Chrome 154 to 156 also refuse a second app from the same site (`user.github.io/a/` and `user.github.io/b/`); Chrome 157 fixes that. ⚙ Settings → App shows the browser and its version.
-
 ## First setup: the Google Sheet (once)
 The app talks to your spreadsheet through a small Apps Script web app, [`apps-script/Code.gs`](apps-script/Code.gs).
 

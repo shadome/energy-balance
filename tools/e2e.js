@@ -346,6 +346,28 @@ function seed() {
   assert.ok(!sport.includes('MET') && sport.includes('672'), 'the Sport tab shows kcal per hour only');
   await shot('12b-sport');
 
+  // 12c. Settings, App: the browser's install offer turns the button on; only that block is redrawn.
+  await page.click('[data-a=tab][data-v=settings]');
+  assert.match(await text('#inst'), /Version [0-9a-f]{10}\./);
+  await page.fill('#s-height', '191');
+  await page.evaluate(() => {
+    const e = new Event('beforeinstallprompt', { cancelable: true });
+    window.prompted = 0;
+    e.prompt = () => { window.prompted++; return Promise.resolve(); };
+    e.userChoice = new Promise((r) => { window.answer = r; });
+    dispatchEvent(e);
+  });
+  await page.click('#inst button:not([disabled])');
+  assert.strictEqual(await page.evaluate(() => window.prompted), 1);
+  assert.ok((await text('#inst')).includes('install dialog'));
+  await page.evaluate(() => window.answer({ outcome: 'accepted', platform: 'web' }));
+  await page.waitForFunction(() => document.querySelector('#inst').textContent.includes('Installing'));
+  await page.evaluate(() => dispatchEvent(new Event('appinstalled')));
+  await page.waitForFunction(() => document.querySelector('#inst').textContent.includes('Installed'));
+  assert.strictEqual(await page.$('#inst button'), null);
+  assert.strictEqual(await page.inputValue('#s-height'), '191', 'a half-typed field survives');
+  await shot('12c-install');
+
   // 13. Reload: comes back from the phone's copy.
   await page.reload();
   await page.waitForSelector('#chart');

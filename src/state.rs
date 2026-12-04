@@ -61,6 +61,28 @@ pub enum Live {
     Html(&'static str, String),
 }
 
+/// Whether the browser offers to install the app (Settings, App).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Install {
+    /// This browser never offers it from the page (Safari, Firefox).
+    Unsupported,
+    /// Not offered yet: the browser has not found the page installable.
+    #[default]
+    Waiting,
+    /// The browser can install it: the button works.
+    Offered,
+    /// The browser's install dialog is open.
+    Asking,
+    /// Accepted in that dialog: the browser is installing it.
+    Accepted,
+    /// Closed without installing.
+    Dismissed,
+    /// The browser reported it installed.
+    Installed,
+    /// This is the installed app.
+    Standalone,
+}
+
 pub struct State {
     pub tables: Tables,
     pub data: Data,
@@ -85,6 +107,9 @@ pub struct State {
     pub qu_prev: String,
     pub off: Vec<OffItem>,
     pub off_msg: String,
+    pub install: Install,
+    /// The build's version, shown in Settings.
+    pub version: String,
     idgen: Box<dyn FnMut() -> String>,
 }
 
@@ -171,6 +196,8 @@ impl State {
             qu_prev: String::new(),
             off: Vec::new(),
             off_msg: String::new(),
+            install: Install::Waiting,
+            version: String::new(),
             idgen,
         }
     }

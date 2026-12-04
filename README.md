@@ -6,7 +6,7 @@ A dense, one-hand food and sport log for Android, with a day chart of energy **e
 
 ## Install on Android
 1. Open the address above in Chrome.
-2. Chrome menu ⋮ → **Install app** (or **Add to Home screen**).
+2. Chrome menu ⋮ → **Install app**, or ⚙ Settings → App → **Install app** in the app. If that button stays off, Chrome does not find the page installable, and its menu only makes a shortcut.
 3. Start it from the home screen. It opens without the browser bar and works offline.
 
 ## First setup: the Google Sheet (once)

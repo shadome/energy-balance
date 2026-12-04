@@ -69,6 +69,7 @@ svg{display:block}
 .btn.del{color:var(--bad);border-color:#5a2f36}
 .btn:disabled{opacity:.4;cursor:default}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}
+#inst .btn{width:100%;margin-top:2px}
 .k{display:inline-block;width:12px;height:3px;border-radius:1px;margin:0 1px 0 6px}
 .k:first-child{margin-left:0}
 .kb{background:var(--burnt)}

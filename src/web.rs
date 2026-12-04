@@ -5,7 +5,7 @@ use crate::chart;
 use crate::html::{kc, signed};
 use crate::model::{Op, Tables};
 use crate::off::{self, OffItem};
-use crate::state::{Dlg, Form, Live, State, Tab};
+use crate::state::{Dlg, Form, Install, Live, State, Tab};
 use crate::time::{self, Min};
 use crate::view;
 use serde_json::{json, Value};
@@ -705,6 +705,7 @@ fn on_click(e: web_sys::Event) {
                 open_dialog();
             }
         }
+        "install" => install_click(),
         "discard" => {
             let n = with(|s| s.outbox.len());
             let ok = win().confirm_with_message(&format!("Forget {n} change(s) not sent to the sheet yet?")).unwrap_or(false);
@@ -844,6 +845,62 @@ fn tick() {
     }
 }
 
+// ---------------------------------------------------------------- Installing the app
+
+/// A value the page's first script keeps on `window` (index.html).
+fn page_global(name: &str) -> JsValue {
+    js_sys::Reflect::get(&win(), &name.into()).unwrap_or(JsValue::UNDEFINED)
+}
+
+/// Redraws the App block of Settings only, so a half-typed form elsewhere is kept.
+fn set_install(i: Install) {
+    with(|s| {
+        // The browser's "installed" can come before the dialog's answer; it wins.
+        if !(s.install == Install::Installed && i == Install::Accepted) {
+            s.install = i;
+        }
+    });
+    if let Some(e) = el("inst") {
+        e.set_outer_html(&with(|s| view::install_section(s)));
+    }
+}
+
+/// Opens the browser's install dialog: the offer is kept by index.html and can be used once.
+fn install_click() {
+    let ev = page_global("ebInstall");
+    if ev.is_null() || ev.is_undefined() {
+        return;
+    }
+    let _ = js_sys::Reflect::set(&win(), &"ebInstall".into(), &JsValue::NULL);
+    let Some(prompt) = js_sys::Reflect::get(&ev, &"prompt".into()).ok().and_then(|f| f.dyn_into::<js_sys::Function>().ok()) else { return };
+    // Called right in the click: the browser only opens its dialog for a tap.
+    if prompt.call0(&ev).is_err() {
+        set_install(Install::Dismissed);
+        return;
+    }
+    set_install(Install::Asking);
+    spawn_local(async move {
+        let choice = js_sys::Reflect::get(&ev, &"userChoice".into()).ok().and_then(|p| p.dyn_into::<js_sys::Promise>().ok());
+        let outcome = match choice {
+            Some(p) => JsFuture::from(p).await.ok().and_then(|c| js_sys::Reflect::get(&c, &"outcome".into()).ok()).and_then(|o| o.as_string()),
+            None => None,
+        };
+        set_install(if outcome.as_deref() == Some("accepted") { Install::Accepted } else { Install::Dismissed });
+    });
+}
+
+fn install_state() -> Install {
+    if page_global("ebStandalone").as_bool() == Some(true) {
+        Install::Standalone
+    } else if !page_global("ebInstall").is_null() && !page_global("ebInstall").is_undefined() {
+        Install::Offered
+    } else if page_global("ebCanInstall").as_bool() == Some(false) {
+        Install::Unsupported
+    } else {
+        Install::Waiting
+    }
+}
+
 fn listen(target: &web_sys::EventTarget, ev: &str, f: impl FnMut(web_sys::Event) + 'static) {
     let cb = Closure::<dyn FnMut(web_sys::Event)>::new(f);
     let _ = target.add_event_listener_with_callback(ev, cb.as_ref().unchecked_ref());
@@ -868,6 +925,8 @@ pub fn start() {
     if st.url.is_empty() {
         st.tab = Tab::Settings;
     }
+    st.install = install_state();
+    st.version = page_global("ebVersion").as_string().unwrap_or_default();
     ST.with(|s| *s.borrow_mut() = Some(st));
     render();
 
@@ -897,6 +956,15 @@ pub fn start() {
     });
     let w: web_sys::EventTarget = win().into();
     listen(&w, "online", |_| spawn_local(sync(false)));
+    listen(&w, "eb-install", |_| {
+        if with(|s| s.install) != Install::Standalone {
+            set_install(Install::Offered);
+        }
+    });
+    listen(&w, "appinstalled", |_| {
+        let _ = js_sys::Reflect::set(&win(), &"ebInstall".into(), &JsValue::NULL);
+        set_install(Install::Installed);
+    });
     let every = Closure::<dyn FnMut()>::new(|| {
         tick();
         spawn_local(sync(false));

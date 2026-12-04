@@ -14,6 +14,15 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="preload" href="fonts/big-shoulders-display.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css?v=__V__">
+<script>
+// The browser offers to install the app through this event once the page passes its install checks. It can come
+// before the app has started, so it is kept here for the Install button in Settings.
+window.ebVersion = '__V__';
+window.ebStandalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+window.ebCanInstall = 'onbeforeinstallprompt' in window;
+window.ebInstall = null;
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); window.ebInstall = e; dispatchEvent(new Event('eb-install')); });
+</script>
 </head>
 <body>
 <div id="app" class="app"><p class="boot">Loading…</p></div>

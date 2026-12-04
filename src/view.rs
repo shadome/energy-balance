@@ -5,7 +5,7 @@ use crate::chart;
 use crate::energy;
 use crate::html::*;
 use crate::model::*;
-use crate::state::{Dlg, State, Tab};
+use crate::state::{Dlg, Install, State, Tab};
 use crate::time::{self, DAY};
 use std::fmt::Write;
 
@@ -443,8 +443,32 @@ fn settings_view(st: &State) -> String {
         st.outbox.len(),
         if st.outbox.is_empty() || st.busy { " disabled" } else { "" }
     );
+    o.push_str(&install_section(st));
     o.push_str(r#"<p class="note">Energy Balance · your data lives in your Google Sheet; this phone keeps a copy so the app works offline. Product lookups: Open Food Facts (ODbL).</p>"#);
     o
+}
+
+/// Settings, App: whether the browser offers to install the app, and the button that asks it to.
+pub fn install_section(st: &State) -> String {
+    let msg = match st.install {
+        Install::Unsupported => "This browser does not offer installs from the page. On an iPhone: Share, then Add to Home Screen.",
+        Install::Waiting => "The browser has not offered to install this page yet. It does once the page passes its install checks, sometimes only after you have used it for a little while. If the button stays off, the browser does not find the page installable.",
+        Install::Offered => "The browser can install Energy Balance as an app on this device.",
+        Install::Asking => "Answer the browser's install dialog.",
+        Install::Accepted => "Installing: Energy Balance will appear with your apps.",
+        Install::Dismissed => "Not installed. The button comes back when the browser offers the install again.",
+        Install::Installed => "Installed: open Energy Balance from your apps.",
+        Install::Standalone => "You are using the installed app.",
+    };
+    let button = match st.install {
+        Install::Waiting | Install::Offered | Install::Asking | Install::Dismissed => format!(
+            r#"<button type="button" class="btn primary" data-a="install"{}>Install app</button>"#,
+            if st.install == Install::Offered { "" } else { " disabled" }
+        ),
+        _ => String::new(),
+    };
+    let version = if st.version.is_empty() { String::new() } else { format!(" Version {}.", esc(&st.version)) };
+    format!(r#"<section class="grp" id="inst"><div class="ghead"><span>App</span></div>{button}<p class="note">{msg}{version}</p></section>"#)
 }
 
 // ---------------------------------------------------------------- Toast
@@ -816,6 +840,22 @@ mod tests {
             assert!(h.contains("<main"));
             assert!(!h.contains("Rice <b>"), "names are escaped");
             assert!(!h.contains("MET"), "activities show kcal/h only");
+        }
+        st.tab = Tab::Settings;
+        for (i, button) in [
+            (Install::Waiting, Some(false)),
+            (Install::Offered, Some(true)),
+            (Install::Dismissed, Some(false)),
+            (Install::Standalone, None),
+            (Install::Unsupported, None),
+        ] {
+            st.install = i;
+            let h = app(&st);
+            assert!(h.contains(r#"id="inst""#));
+            match button {
+                Some(on) => assert_eq!(h.contains(r#"data-a="install">"#), on, "{i:?}"),
+                None => assert!(!h.contains(r#"data-a="install""#), "{i:?}"),
+            }
         }
         for d in [
             Dlg::Entry { id: Some("id1".into()), food_id: "r".into() },

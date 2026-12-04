@@ -15,7 +15,7 @@ if command -v wasm-opt >/dev/null; then
 fi
 cp web/style.css web/manifest.webmanifest .
 touch .nojekyll
-V=$(cat pkg/* style.css web/index.html web/sw.js | sha256sum | cut -c1-10)
+V=$(cat pkg/* style.css web/index.html web/sw.js web/manifest.webmanifest icons/* | sha256sum | cut -c1-10)
 sed "s/__V__/$V/g" web/index.html > index.html
 ASSETS=$( (echo ./; echo ./index.html; echo ./manifest.webmanifest; echo ./style.css; find ./pkg ./icons ./fonts -type f | sort) | sed 's/.*/"&"/' | paste -sd, )
 sed -e "s/__VERSION__/$V/" -e "s|__ASSETS__|[$ASSETS]|" web/sw.js > sw.js

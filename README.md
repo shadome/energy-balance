@@ -12,17 +12,14 @@ A dense, one-hand food and sport log for Android, with a day chart of energy **e
 ## First setup: the Google Sheet (once)
 The app talks to your spreadsheet through a small Apps Script web app, [`apps-script/Code.gs`](apps-script/Code.gs).
 
-1. Open the spreadsheet that held the old food log, then **Extensions → Apps Script**.
+1. Open the spreadsheet (a new, empty one is fine), then **Extensions → Apps Script**.
 2. Replace the script's code with the contents of `apps-script/Code.gs`, then save.
 3. Pick `setup` in the function list and press **Run**. Google asks for permission: choose your account, then **Advanced → Go to … (unsafe)** and **Allow**. The warning is shown for any script you add yourself. The only permission asked is to *view and manage spreadsheets that this application has been installed in*: the script's first line, `@OnlyCurrentDoc`, limits it to this one spreadsheet. It sends nothing anywhere else. You can withdraw it at any time in your Google account (Security → Third-party apps with account access). `setup`:
-   - renames the old log tab (columns `id, datetime, food, quantity`) to **archive**, without changing it;
-   - creates the tabs `foods`, `portions`, `activities`, `food_log`, `sport_log` and `settings`;
-   - fills `foods` (values per 100 g or 100 ml, with portions such as *Baguette · piece · 250 g*) and `activities` with a starter list of common items, if they are empty (edit or delete rows freely). The foods are vegetarian (dairy and eggs included), with no drink without calories. The activities' kcal per hour follow your weight;
-   - on a sheet set up with an earlier version, turns the earlier starter foods into the new ones (same ids, same pins), as long as you had not changed their unit or kcal; meat, fish and black coffee are removed, tofu and chickpeas are added. Of the earlier starter activities, *Badminton (training)* becomes *Badminton* and *Swimming, moderate* becomes *Swimming*; *Badminton (coaching)*, *Running*, *Hiking* and *Yoga / stretching* are removed, as long as you had not changed their kcal per hour. Every activity left, your own included, keeps its kcal per hour and from then on follows your weight. Your own foods are left alone;
+   - creates the tabs `foods`, `portions`, `activities`, `food_log`, `sport_log` and `settings`, with their column headers. The lists start empty: add foods and activities in the app, or ask Claude with the `food-entries` skill to fill them;
    - writes an **API key** to the execution log, shown below the code. Copy it.
    
-   Running it again is safe: it adds nothing that is already there.
-4. **Deploy → Manage deployments → ✎ Edit → Version: New version → Deploy** to keep the old URL, or **Deploy → New deployment → Web app** for a new one. Use *Execute as: Me* and *Who has access: **Anyone*** (not "Anyone with a Google account": the app does not sign in to Google). Copy the URL ending in `/exec`. Opening it in a browser should show `{"ok":false,"error":"bad key"}`. If the app later reports a permission error when it syncs, delete the `@OnlyCurrentDoc` line, save, run `setup` again (it then asks for access to all your spreadsheets) and deploy a new version.
+   Running it again is safe: it changes nothing that is already there.
+4. **Deploy → New deployment → Web app**. Use *Execute as: Me* and *Who has access: **Anyone*** (not "Anyone with a Google account": the app does not sign in to Google). Copy the URL ending in `/exec`. Opening it in a browser should show `{"ok":false,"error":"bad key"}`. If the app later reports a permission error when it syncs, delete the `@OnlyCurrentDoc` line, save, run `setup` again (it then asks for access to all your spreadsheets) and deploy a new version.
 5. In the app, open ⚙, paste the URL and the key, then press **Save and sync**.
 
 **Updating the script** later: paste the new `Code.gs` over the old one, save, then **Deploy → Manage deployments → ✎ Edit → Version: New version → Deploy**. The URL and the key stay the same, and the script adds any tab or column the new version needs on its first call, so there is no need to run `setup` again.

@@ -16,9 +16,8 @@ pub struct OffItem {
     /// Values per 100 g, per 100 ml, or per piece.
     pub per: Nutr,
     pub unit: Unit,
-    /// The size of one portion in g or ml, when known (0 otherwise), and what it is called ("slice", "biscuit").
+    /// The size of one serving in g, when known (0 otherwise): it becomes the weight of one unit.
     pub portion: f64,
-    pub portion_name: String,
 }
 
 /// The product number (GTIN) in what a camera read or a person typed: a plain EAN/UPC barcode,
@@ -105,13 +104,10 @@ fn item(p: &Value) -> Option<OffItem> {
         per: Nutr {
             kcal,
             protein: f(n, "proteins_100g").unwrap_or(0.0),
-            carbs: f(n, "carbohydrates_100g").unwrap_or(0.0),
-            fat: f(n, "fat_100g").unwrap_or(0.0),
             fibre: f(n, "fiber_100g").unwrap_or(0.0),
         },
         unit: Unit::G,
         portion: f(p, "serving_quantity").filter(|q| *q > 0.0 && *q < 5000.0).unwrap_or(0.0),
-        portion_name: String::new(),
     })
 }
 

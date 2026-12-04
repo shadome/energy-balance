@@ -13,23 +13,27 @@ A **day runs from 04:00 to 04:00**: an entry at `2026-12-04T01:30:00` belongs to
 
 | Tab | Columns |
 |---|---|
-| `food_log` | `id, datetime, food_id, food, quantity, unit, kcal, protein, carbs, fat, fibre` |
-| `sport_log` | `id, start, minutes, activity_id, activity, kcal` |
-| `foods` | `id, name, unit, kcal, protein, carbs, fat, fibre, default_qty, default_portion, pinned, barcode` |
-| `portions` | `id, food_id, food, portion, size` |
+| `food_log` | `id, datetime, food_id, food, quantity, unit, kcal, protein, fibre` (may also have `carbs, fat`) |
+| `sport_log` | `id, start, minutes, activity_id, activity, kcal, intensity` |
+| `foods` | `id, name, unit, kcal, protein, fibre, default_qty, default_portion, unit_g, pinned, barcode, tags` (may also have `carbs, fat`) |
 | `activities` | `id, name, kcal_per_hour, met, default_min, pinned` |
 | `settings` | `key, value` (`maintenance_kcal`, `weight_kg`, `height_cm`, `age`, `sex`, `daily_activity`, `sleep_from`, `sleep_to`, `sleep_ratio`) |
 
-- In `foods`, `unit` is `g` or `ml` and the nutrition values are **per 100 g / 100 ml**. (A few foods from before portions may have `pc`: values per piece.)
-- `portions` gives named amounts of a food, in its unit: `Baguette · piece · 250`, `Baguette · slice · 25`. `food_id` links it to the food; `food` repeats the name for reading.
-- The usual amount of a food is `default_qty` of `default_portion` (e.g. 1 × `piece`), or `default_qty` g/ml when `default_portion` is empty.
-- In `food_log`, `unit` is `g`, `ml`, or the name of one of the food's portions (`quantity` 3, `unit` `slice`); old rows may say `pc`. `kcal…fibre` are the **totals for that quantity**, copied when the row was logged. `food_id` is the `foods` id (empty only on old one-off rows).
-- In `sport_log`, `kcal` is the **total** burnt during the session, basal included, and `start` is when it began.
-- `activities.kcal_per_hour` is also a total, basal included. `met` = `kcal_per_hour` ÷ `weight_kg` (3 decimals): the app keeps it so that a new weight rescales every activity (`kcal_per_hour` = round(`met` × `weight_kg`)). **Never show a MET to the user or ask for one**: talk in kcal per hour. Whenever you write a `kcal_per_hour` (new activity or a changed rate), write its `met` with it.
+- The app follows **kcal, protein and fibre** only. Old rows may carry `carbs` and `fat`: leave them, don't fill them in new rows.
+- **Two measures only: grams and units.** There are no millilitres (liquids are weighed: a value per 100 ml counts as per 100 g) and no named portions: a croissant, a slice, a bar, an egg, a glass is **1 unit**.
+- In `foods`, `unit` is `g` (values **per 100 g**) or `unit` (values **per unit**, for a food whose weight is unknown: an egg, a coffee). Older rows may say `pc`: read it as `unit`.
+- `unit_g` is what one unit of a `g` food weighs (Croissant: 55). Blank when the food is only weighed. A food has one unit weight at most: pick the usual size.
+- The usual amount is `default_qty` units when `default_portion` is `unit`, else `default_qty` grams (a `unit` food is always counted in units).
+- `tags` groups the foods for the app's *Add food* window: comma-separated, lowercase (`proteins, home cooked`). See section 5c.
+- In `food_log`, `unit` is `g` or `unit` (`quantity` 2, `unit` `unit` = two croissants). `kcal, protein, fibre` are the **totals for that quantity**, copied when the row was logged. `food_id` is the `foods` id (empty only on old one-off rows).
+- **One food, one measure, one time = one row.** Never write a second `food_log` row with the same `food_id`, `unit` and `datetime` as an existing one: add to that row instead (quantity and totals summed). The app does the same.
+- In `sport_log`, `kcal` is the **total** burnt during the session, basal included, and `start` is when it began. `intensity` is `low` (the session felt easier: −15 % on the activity's rate), `high` (harder: +15 %) or empty (its average).
+- `activities.kcal_per_hour` is also a total, basal included, and an **average**: activity names are plain (`Cycling`, not `Cycling 18 km/h`). `met` = `kcal_per_hour` ÷ `weight_kg` (3 decimals): the app keeps it so that a new weight rescales every activity (`kcal_per_hour` = round(`met` × `weight_kg`)). **Never show a MET to the user or ask for one**: talk in kcal per hour. Whenever you write a `kcal_per_hour` (new activity or a changed rate), write its `met` with it.
 - `settings.maintenance_kcal` is a number, or `auto`: then it is the estimate from the profile (section 8).
-- The app only offers times on the quarter hour (13:00, 13:15…). Use quarter hours too: "just now" at 13:12 → `13:00:00`.
-- `pinned` is `x` or empty.
-- Grams for protein, carbs, fat and fibre.
+- The app only offers times on the half hour (13:00, 13:30). Use half hours too: "just now" at 13:12 → `13:00:00`.
+- `pinned` is `x` or empty: a favourite, listed first in *Add food* / *Add sport*.
+- Grams for protein and fibre.
+- An old `portions` tab may still be in the sheet: it is no longer read. Ignore it.
 
 ## 2. Endpoint and key
 
@@ -49,7 +53,7 @@ Always follow redirects (`curl -L`). Send POST bodies as `text/plain`.
 ```bash
 curl -sL "$URL?key=$KEY"
 ```
-→ `{"ok":true,"tables":{"foods":[…],"portions":[…],"activities":[…],"food_log":[…],"sport_log":[…],"settings":[…]}}`. Each row is an object keyed by column name. It always returns **everything**; filter afterwards.
+→ `{"ok":true,"tables":{"foods":[…],"activities":[…],"food_log":[…],"sport_log":[…],"settings":[…]}}`. Each row is an object keyed by column name. It always returns **everything**; filter afterwards.
 
 ### WRITE (create, update, delete)
 ```bash
@@ -58,7 +62,7 @@ curl -sL -X POST -H "Content-Type: text/plain" --data @ops.json "$URL"
 with `ops.json`:
 ```json
 {"key":"<KEY>","ops":[
-  {"op":"put","table":"food_log","row":{"id":"<new uuid4>","datetime":"2026-12-03T13:05:00","food_id":"<apple's id>","food":"Apple","quantity":1,"unit":"piece","kcal":94,"protein":0.5,"carbs":24.8,"fat":0.4,"fibre":4.3}},
+  {"op":"put","table":"food_log","row":{"id":"<new uuid4>","datetime":"2026-12-03T13:00:00","food_id":"<apple's id>","food":"Apple","quantity":1,"unit":"unit","kcal":94,"protein":0.5,"fibre":4.3}},
   {"op":"del","table":"food_log","id":"<existing id>"}
 ]}
 ```
@@ -70,43 +74,51 @@ with `ops.json`:
 
 ## 4. Sacred rules
 1. **Datetime format is sacred:** exactly `yyyy-MM-dd'T'HH:mm:ss` (e.g. `2026-03-31T14:30:00`). No zone, no milliseconds, no date-only strings.
-2. **No empty required fields:** a food row needs `id, datetime, food, quantity, unit, kcal`; a sport row needs `id, start, minutes, activity, kcal`. Macros may be 0 if unknown, but say so.
+2. **No empty required fields:** a food row needs `id, datetime, food, quantity, unit, kcal`; a sport row needs `id, start, minutes, activity, kcal`. Protein and fibre may be 0 if unknown, but say so.
 3. **IDs for update/delete come from a fresh READ**, never from memory or a guess.
 4. **Confirm before every write.** Show exactly what will be written or deleted.
 5. **Use the URL and key from `config/config.json`.** If calls fail with `bad key` or non-JSON output, tell the user that the config may need updating (after a redeployment the URL can change).
 
 ## 5. Adding food
-1. Resolve the **datetime** (explicit date/time; "just now" → now; meal words → breakfast 08:00, lunch 12:30, snack 15:00, dinner 19:30, stated in the confirmation; otherwise ask).
+1. Resolve the **datetime**, on the half hour (explicit date/time; "just now" → now; meal words → breakfast 08:00, lunch 12:30, snack 15:00, dinner 19:30, stated in the confirmation; otherwise ask).
 2. Look the food up in `foods` (case-insensitive, by name). If it matches:
-   - amount: as stated ("2 slices" → 2 of the food's `slice` portion; "80 g" → 80 `g`), otherwise its usual amount (`default_qty` of `default_portion`);
-   - grams (or ml) = quantity × the portion's `size`, or the quantity itself for `g`/`ml`;
-   - totals: values × grams / 100 (for an old `pc` food: values × quantity);
-   - `food_id` = the food's id, `food` = its name, `unit` = `g`/`ml` or the portion name as written in `portions`.
-   - A portion the food does not have (e.g. "a bowl" of rice with no `bowl`): ask for the weight, or log it in grams.
-3. If not in `foods`, **create the food first**, never a log row with typed-in totals: a `foods` row with values **per 100 g** (or 100 ml for drinks) from the label or general knowledge, and a `portions` row for the amount the user means (e.g. `piece` = 120 g). Say which values are estimates. Then log it as in step 2.
-4. Confirm, for example: `2026-12-03T13:05:00 — Baguette, 3× slice (75 g) — 206 kcal, P 7 C 42 F 1 Fi 2.2. OK?`
-5. One POST with one `put` per row.
+   - amount: as stated ("2 croissants", "a slice" → units; "80 g" → grams), otherwise its usual amount;
+   - units of a `g` food need its `unit_g`; if it has none, ask the weight (and offer to save it as `unit_g`) or log grams;
+   - totals: for grams, values × grams / 100; for units of a `g` food, values × quantity × `unit_g` / 100; for a `unit` food, values × quantity;
+   - `food_id` = the food's id, `food` = its name, `unit` = `g` or `unit`.
+3. If not in `foods`, **create the food first**, never a log row with typed-in totals: a `foods` row with kcal, protein and fibre **per 100 g** from the label or general knowledge, its `unit_g` when it comes in units, and its `tags` (section 5c). Say which values are estimates. Then log it as in step 2.
+4. **Merge**: if `food_log` already has a row with the same `food_id`, `unit` and `datetime`, `put` that row with the summed quantity and totals instead of adding one.
+5. Confirm, for example: `2026-12-03T13:00:00 — Croissant ×2 (110 g) — 462 kcal, P 9 Fi 2.6. OK?`
+6. One POST with one `put` per row.
 
 ## 5b. A food from a photo of its label
 The user sends a photo of a nutrition table (and maybe of the package front).
-1. Read from the photo: the product name and brand if visible, whether the table is per 100 g or per 100 ml, and per 100 g/ml: kcal (if only kJ is printed, kJ ÷ 4.184), fat, carbohydrate, fibre, protein. Ignore the per-portion and %RI columns and the "of which" rows (sugars, saturates). "Traces" or "<0.5 g" → 0 or 0.5 as printed. Fibre not printed → 0, and say so. Note the portion size if printed ("par biscuit (12,5 g)").
+1. Read from the photo: the product name and brand if visible, and per 100 g (per 100 ml counts as per 100 g): kcal (if only kJ is printed, kJ ÷ 4.184), fibre, protein. Ignore the per-portion and %RI columns. "Traces" or "<0.5 g" → 0 or 0.5 as printed. Fibre not printed → 0, and say so. Note the portion size if printed ("par biscuit (12,5 g)"): it is the `unit_g`.
 2. Fresh READ. If a food with that name or barcode already exists, say so and use it instead of creating a duplicate.
-3. Show what you read and ask in one message: the name to use (propose a short one, e.g. `Galettes de riz (Bjorg)`), the portion name if one is printed (`biscuit` = 12.5 g), the usual amount, and whether to log some now (how much, when). Values you could not read clearly: ask, never guess silently.
-4. One POST: `put` into `foods` (`unit` `g` or `ml`, values per 100, `default_qty`/`default_portion`, `pinned` empty unless asked), one `put` into `portions` per portion (`id` new uuid, `food_id`, `food` = name, `portion`, `size`), and the `food_log` row if the user wants it logged (section 5, step 2).
+3. Show what you read and ask in one message: the name to use (propose a short one, e.g. `Galettes de riz (Bjorg)`), the unit weight if one is printed, the usual amount, the tags you propose, and whether to log some now (how much, when). Values you could not read clearly: ask, never guess silently.
+4. One POST: `put` into `foods` (`unit` `g`, values per 100 g, `unit_g`, `default_qty`/`default_portion`, `tags`, `pinned` empty unless asked), and the `food_log` row if the user wants it logged (section 5, step 2).
 5. Tell the user the food is now in the app's list after its next sync.
 
+## 5c. Tags
+The app's *Add food* window shows ★ Favourites, then one button per tag found in `foods.tags` (A→Z), then *Other* for foods without a tag. Tags are free words, so the set is whatever the foods carry.
+- Lowercase, comma-separated, plural where natural: `pastries`, `proteins`, `home cooked`, `fruits & veg`.
+- A food can have several (`proteins, home cooked`); every food should have at least one.
+- Keep **about ten tags** in all, each holding a fraction of the list. Reuse the existing ones (list them from a fresh READ) before inventing one.
+- *Favourites* is not a tag: it is the `pinned` column.
+- To refine (rename, merge, split, retag), READ, propose the new tag of each food as a table, and after the user agrees, one `put` per changed food with only `id` and `tags`.
+
 ## 6. Adding sport
-Resolve `start` and `minutes`; `kcal` always follows: `kcal_per_hour` × minutes / 60, and `activity_id` is the activity's id. If the activity is not in `activities`, create it first: `kcal_per_hour` = round(MET × `weight_kg` from `settings`), with the MET from the Compendium of Physical Activities, and `met` = `kcal_per_hour` ÷ `weight_kg` (3 decimals). Tell the user the kcal per hour, and that it is an estimate; not the MET. If only an end ("I just ran 45 min") is known, `start` = end − duration. Confirm, then `put` into `sport_log`.
+Resolve `start` (on the half hour) and `minutes`; `kcal` always follows: `kcal_per_hour` × minutes / 60, × 0.85 if the user says it was an easy session (`intensity` `low`), × 1.15 if hard (`high`), and `activity_id` is the activity's id. Never put a speed or intensity in an activity's name: use the session's `intensity`. If the activity is not in `activities`, create it first: `kcal_per_hour` = round(MET × `weight_kg` from `settings`), with the MET from the Compendium of Physical Activities, and `met` = `kcal_per_hour` ÷ `weight_kg` (3 decimals). Tell the user the kcal per hour, and that it is an estimate; not the MET. If only an end ("I just ran 45 min") is known, `start` = end − duration. Confirm, then `put` into `sport_log`.
 
 ## 7. Deleting and editing
 - **Delete:** fresh READ → find the candidates → list them with id, datetime, name, quantity and kcal → if more than one could match, ask → confirm → `del`.
-- **Edit:** fresh READ → `put` with the same id and only the changed columns. When the quantity changes, rescale the totals: new = old × new_amount / old_amount (in grams when the unit changes between `g` and a portion). Same for sport: kcal = old kcal × new minutes / old minutes.
+- **Edit:** fresh READ → `put` with the same id and only the changed columns. When the quantity changes, rescale the totals: new = old × new_amount / old_amount (in grams when the unit changes between `g` and `unit`). Same for sport: kcal = old kcal × new minutes / old minutes (and × 1.15 / 0.85 or back when the intensity changes). If the edited row now has the same food, unit and datetime as another, merge them (section 5, step 4) and `del` the edited one.
 
 ## 8. Reading and analysis
 - Filter by app day (04:00 → 04:00), name, and so on, after the READ.
-- Show results as plain ASCII tables (never an HTML page or a React app), with the id column when rows may be deleted or edited. Include a TOTAL row for kcal and macros.
+- Show results as plain ASCII tables (never an HTML page or a React app), with the id column when rows may be deleted or edited. Include a TOTAL row for kcal, protein and fibre.
 - Nutrition comes from the **stored totals** in `food_log`; estimate only for rows whose values are 0 or missing, and say which.
-- Energy burnt (if asked): maintenance for the day: `maintenance_kcal` from `settings`, or when it is `auto`, (10 × `weight_kg` + 6.25 × `height_cm` − 5 × `age` + 5 for `sex` m, − 161 for f) × `daily_activity`, rounded to 10 kcal (2200 if the profile is incomplete); plus for each sport session max(0, kcal − the basal share of that time). The basal rate while asleep (`sleep_from`→`sleep_to`) is `sleep_ratio` × the awake rate, and the day sums to the maintenance figure.
+- Energy burnt (if asked) counts from the bedtime before the day to its bedtime: maintenance for the day: `maintenance_kcal` from `settings`, or when it is `auto`, (10 × `weight_kg` + 6.25 × `height_cm` − 5 × `age` + 5 for `sex` m, − 161 for f) × `daily_activity`, rounded to 10 kcal (2200 if the profile is incomplete); plus for each sport session max(0, kcal − the basal share of that time). The basal rate while asleep (`sleep_from`→`sleep_to`) is `sleep_ratio` × the awake rate, and the day sums to the maintenance figure.
 
 ## 9. Errors
 - `{"ok":false,"error":…}` or a non-JSON answer: report it as is and suggest checking the URL and key in `config/config.json`.

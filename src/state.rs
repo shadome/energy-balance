@@ -41,6 +41,8 @@ pub enum Dlg {
     Activity { id: Option<String>, then_log: bool },
     /// Barcode scanner. `then_log` adds the food to the day.
     Scan { then_log: bool },
+    /// The full-screen "Add food" / "Add sport": favourites, a search of the list, and "New".
+    Add { sport: bool },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -96,7 +98,10 @@ pub struct State {
     pub busy: bool,
     pub error: Option<String>,
     pub last_sync: Option<Min>,
-    pub food_q: String,
+    /// What is typed in the Add window.
+    pub pick_q: String,
+    /// The tag browsed in the Add food window: FAVOURITES, UNTAGGED or one of the foods' tags.
+    pub pick_tag: String,
     pub dict_q: String,
     pub act_q: String,
     pub toast: Option<Toast>,
@@ -187,7 +192,8 @@ impl State {
             busy: false,
             error: None,
             last_sync: None,
-            food_q: String::new(),
+            pick_q: String::new(),
+            pick_tag: String::new(),
             dict_q: String::new(),
             act_q: String::new(),
             toast: None,
@@ -300,7 +306,8 @@ impl State {
             .foods
             .iter()
             .filter(|f| {
-                let n = f.name.to_lowercase();
+                // The name and the tags: "pastr" finds the pastries too.
+                let n = format!("{} {}", f.name.to_lowercase(), f.tags.join(" "));
                 words.iter().all(|w| n.contains(w.as_str()))
             })
             .collect()
@@ -323,24 +330,30 @@ impl State {
             unit: measure.to_string(),
             n: food.nutr_for(qty, measure),
         };
-        let undo = self.commit(vec![Op::put("food_log", e.to_row())]);
-        (e, undo)
+        self.put_entry(e)
     }
 
-    /// A session of the usual duration, ending now (on the viewed day).
-    pub fn quick_sport(&mut self, activity_id: &str) {
-        let Some(a) = self.data.activity(activity_id).cloned() else { return };
-        let e = SportEntry {
-            id: self.new_id(),
-            start: self.sport_start_for(a.default_min),
-            minutes: a.default_min,
-            activity_id: a.id.clone(),
-            activity: a.name.clone(),
-            kcal: a.kcal_for(a.default_min).round(),
+    /// Saves a log entry. One of the same food, counted the same way at the same time, takes it in
+    /// instead: a croissant ×1 at 08:00 logged again makes one croissant ×2. Returns the entry kept.
+    fn put_entry(&mut self, e: FoodEntry) -> (FoodEntry, Vec<Op>) {
+        let same = |o: &FoodEntry| {
+            o.id != e.id && o.at == e.at && o.unit == e.unit && if e.is_one_off() { o.is_one_off() && o.food == e.food } else { o.food_id == e.food_id }
         };
-        let undo = self.commit(vec![Op::put("sport_log", e.to_row())]);
-        let text = format!("{} {} min · {} kcal", a.name, fmt_qty(e.minutes), crate::html::kc(e.kcal));
-        self.toast(text, undo, Some(Dlg::Sport { id: Some(e.id), activity_id: a.id }));
+        match self.data.food_log.iter().find(|o| same(o)).cloned() {
+            Some(o) => {
+                let m = FoodEntry { qty: o.qty + e.qty, n: o.n + e.n, ..o };
+                let mut ops = vec![Op::put("food_log", m.to_row())];
+                if self.data.food_log.iter().any(|x| x.id == e.id) {
+                    ops.push(Op::del("food_log", &e.id));
+                }
+                let undo = self.commit(ops);
+                (m, undo)
+            }
+            None => {
+                let undo = self.commit(vec![Op::put("food_log", e.to_row())]);
+                (e, undo)
+            }
+        }
     }
 
     /// One tap on a food: its usual quantity, now (on the viewed day).
@@ -410,6 +423,10 @@ impl State {
         self.dirty.clear();
         self.off.clear();
         self.off_msg.clear();
+        if let Dlg::Add { .. } = d {
+            self.pick_q.clear();
+            self.pick_tag = FAVOURITES.into();
+        }
         if let Dlg::Sport { id: Some(_), .. } = d {
             // An existing session keeps its times as they are.
             for k in ["f-date", "f-time"] {
@@ -426,6 +443,45 @@ impl State {
         self.dlg = None;
         self.dirty.clear();
         self.off.clear();
+        self.pick_q.clear();
+    }
+
+    /// What the Add window lists under its search: the matches, best first (names that start with the
+    /// words typed before the others).
+    pub fn pick_matches(&self, sport: bool) -> Vec<(String, String)> {
+        let q = self.pick_q.trim().to_lowercase();
+        if q.is_empty() {
+            return Vec::new();
+        }
+        let mut v: Vec<(bool, String, String)> = if sport {
+            self.search_activities(&q).into_iter().map(|a| (a.name.to_lowercase().starts_with(&q), a.id.clone(), a.name.clone())).collect()
+        } else {
+            self.search_foods(&q).into_iter().map(|f| (f.name.to_lowercase().starts_with(&q), f.id.clone(), f.name.clone())).collect()
+        };
+        v.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.to_lowercase().cmp(&b.2.to_lowercase())));
+        v.into_iter().map(|(_, id, name)| (id, name)).collect()
+    }
+
+    /// What the Add window lists when nothing is typed: for sport the favourites then the other activities;
+    /// for food the foods of the tag browsed (the favourites, a tag, or those without a tag).
+    pub fn pick_list(&self, sport: bool) -> Vec<String> {
+        if sport {
+            let mut v: Vec<String> = self.quick_activities().iter().map(|a| a.id.clone()).collect();
+            v.extend(self.data.activities.iter().filter(|a| !v.contains(&a.id)).map(|a| a.id.clone()).collect::<Vec<_>>());
+            return v;
+        }
+        let foods = &self.data.foods;
+        match self.pick_tag.as_str() {
+            FAVOURITES => self.quick_foods().iter().map(|f| f.id.clone()).collect(),
+            UNTAGGED => foods.iter().filter(|f| f.tags.is_empty()).map(|f| f.id.clone()).collect(),
+            t => foods.iter().filter(|f| f.tags.iter().any(|x| x == t)).map(|f| f.id.clone()).collect(),
+        }
+    }
+
+    /// The amount form for something picked in the Add window.
+    pub fn pick(&mut self, sport: bool, id: &str) {
+        let d = if sport { Dlg::Sport { id: None, activity_id: id.into() } } else { Dlg::Entry { id: None, food_id: id.into() } };
+        self.open(d);
     }
 
     /// Start of a new sport session that ends now (on the viewed day).
@@ -443,14 +499,14 @@ impl State {
                     out.push(Live::Html("s-est", crate::view::estimate_note(&s)));
                 }
             }
-            Some(Dlg::Sport { id, activity_id }) if field == "f-min" => {
+            Some(Dlg::Sport { id, activity_id }) if field == "f-min" || field == "f-int" => {
                 let Ok(min) = fnum(form, "f-min") else { return out };
-                if !self.dirty.contains("f-time") && !self.dirty.contains("f-date") {
+                if field == "f-min" && !self.dirty.contains("f-time") && !self.dirty.contains("f-date") {
                     let s = self.sport_start_for(min);
                     out.push(Live::Value("f-date", time::fmt_date(s.div_euclid(DAY))));
                     out.push(Live::Value("f-time", time::fmt_hm(s)));
                 }
-                if let Some(k) = self.sport_kcal(id.as_deref(), &activity_id, min) {
+                if let Some(k) = self.sport_kcal(id.as_deref(), &activity_id, min, Intensity::parse(&f(form, "f-int"))) {
                     out.push(Live::Html("f-prev", crate::view::sport_line(k, min)));
                 }
             }
@@ -458,33 +514,41 @@ impl State {
                 let mut qty = fnum(form, "f-qty").unwrap_or(0.0);
                 let measure = if form.contains_key("f-qu") { f(form, "f-qu") } else { self.qu_prev.clone() };
                 if field == "f-qu" && measure != self.qu_prev {
-                    // Same amount of food, counted the new way: 1× baguette becomes 250 g.
+                    // Same amount of food, counted the new way: ×2 croissants become 110 g.
                     let food = self.data.food(&food_id);
                     if let Some((a, b)) = food.and_then(|f| Some((f.size_of(&self.qu_prev)?, f.size_of(&measure)?))) {
                         qty = round_qty(qty * a / b, &measure);
-                        out.push(Live::Value("f-qty", crate::html::field_num(qty, false)));
                     }
+                    out.push(Live::Html("f-qbox", crate::view::qty_box(qty, &measure)));
                     self.qu_prev = measure.clone();
                 }
                 if let Some(n) = self.entry_nutr(id.as_deref(), &food_id, qty, &measure) {
                     out.push(Live::Html("f-prev", crate::view::nutr_line(&n)));
                 }
             }
-            Some(Dlg::Food { .. }) if field == "f-unit" || field == "f-pn" => out = unit_lives(form),
+            Some(Dlg::Food { .. }) if field == "f-unit" => out = unit_lives(form),
+            Some(Dlg::Food { .. }) if field == "f-ug" => {
+                let units = f(form, "f-dqu") == UNIT;
+                out.push(Live::Html("f-dqu", crate::view::measure_options(fnum(form, "f-ug").unwrap_or(0.0) > 0.0, units)));
+            }
+            Some(Dlg::Food { .. }) if field == "f-tags" => {
+                out.push(Live::Html("f-tagchips", crate::view::tag_toggles(&self.data, &parse_tags(&f(form, "f-tags")))));
+            }
             Some(Dlg::Food { .. }) if field == "f-paste" => out = paste_fill(form),
             _ => {}
         }
         out
     }
 
-    /// Kcal of `minutes` of a logged session (at its own rate) or of a dictionary activity.
-    pub fn sport_kcal(&self, id: Option<&str>, activity_id: &str, minutes: f64) -> Option<f64> {
+    /// Kcal of `minutes` of a logged session (at its own rate, its intensity taken out) or of a dictionary
+    /// activity, at `intensity`.
+    pub fn sport_kcal(&self, id: Option<&str>, activity_id: &str, minutes: f64, intensity: Intensity) -> Option<f64> {
         if let Some(e) = id.and_then(|id| self.data.sport_log.iter().find(|e| e.id == id)) {
             if e.minutes > 0.0 {
-                return Some((e.kcal * minutes / e.minutes).round());
+                return Some((e.kcal / e.intensity.factor() * intensity.factor() * minutes / e.minutes).round());
             }
         }
-        self.data.activity(activity_id).map(|a| a.kcal_for(minutes).round())
+        self.data.activity(activity_id).map(|a| (a.kcal_for(minutes) * intensity.factor()).round())
     }
 
     /// The ways the log dialog can count a food, and the current one. A logged entry keeps its own
@@ -521,7 +585,7 @@ impl State {
     }
 
     /// Form updates that fill the food dialog with a found food. An empty name or barcode leaves the field
-    /// as it is; a portion goes into the first empty portion row and becomes the usual quantity.
+    /// as it is; a serving size becomes the weight of one unit, and the usual amount 1 unit.
     pub fn item_fill(&self, it: &OffItem) -> Vec<Live> {
         let mut v = vec![
             Live::Html("f-unit", crate::view::unit_options(it.unit)),
@@ -531,40 +595,25 @@ impl State {
         if !it.name.is_empty() {
             v.push(Live::Value("f-name", it.name.clone()));
         }
-        let keys: [&'static str; 5] = ["f-kcal", "f-protein", "f-carbs", "f-fat", "f-fibre"];
+        let keys: [&'static str; 3] = ["f-kcal", "f-protein", "f-fibre"];
         for (i, k) in keys.iter().enumerate() {
             v.push(Live::Value(k, crate::html::field_num(r2(it.per.get(i)), false)));
         }
         if !it.code.is_empty() {
             v.push(Live::Value("f-barcode", it.code.clone()));
         }
-        let mut names: Vec<String> = match &self.dlg {
-            Some(Dlg::Food { id: Some(id), .. }) => self.data.food(id).map(|f| f.portions.iter().map(|p| p.name.clone()).collect()).unwrap_or_default(),
-            _ => Vec::new(),
+        // A serving size becomes the weight of a unit; without one, an edited food keeps its own.
+        let kept = match &self.dlg {
+            Some(Dlg::Food { id: Some(id), .. }) => self.data.food(id).map(|f| f.unit_g).unwrap_or(0.0),
+            _ => 0.0,
         };
-        let mut selected = it.unit.code().to_string();
-        if it.portion > 0.0 && it.unit != Unit::Pc && names.len() < PN.len() {
-            let name = if it.portion_name.trim().is_empty() { "portion".to_string() } else { it.portion_name.trim().to_lowercase() };
-            if !names.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
-                let i = names.len();
-                v.push(Live::Value(PN[i], name.clone()));
-                v.push(Live::Value(PQ[i], crate::html::field_num(r2(it.portion), false)));
-                names.push(name.clone());
-            }
-            selected = name;
-            v.push(Live::Value("f-dq", "1".into()));
-        } else {
-            v.push(Live::Value("f-dq", if it.unit == Unit::Pc { "1".into() } else { "100".into() }));
-        }
-        for id in PU.iter().take(names.len() + 2) {
-            v.push(Live::Html(id, if it.unit == Unit::Pc { String::new() } else { it.unit.code().to_string() }));
-        }
-        v.push(Live::Html("f-dqu", crate::view::measure_options(it.unit, &names, &selected)));
-        v.push(Live::Value("f-dqu", selected));
+        let ug = if it.unit == Unit::G && it.portion > 0.0 { r2(it.portion) } else if it.unit == Unit::G { kept } else { 0.0 };
+        let (dq, units) = if it.unit == Unit::Pc || (it.portion > 0.0 && ug > 0.0) { (1.0, true) } else { (100.0, false) };
+        v.push(Live::Html("f-amt", crate::view::food_amount(it.unit, ug, dq, units)));
         v
     }
 
-    /// Saves the open dialog. Ok(true) closes it.
+    /// Saves the open dialog. Ok(true) closes it; Ok(false) goes on to the dialog now in `dlg`.
     pub fn save(&mut self, form: &Form) -> Result<bool, String> {
         let Some(d) = self.dlg.clone() else { return Ok(true) };
         match d {
@@ -579,6 +628,7 @@ impl State {
                     m => norm_measure(&m),
                 };
                 let n = self.entry_nutr(id.as_deref(), &food_id, qty, &measure).ok_or("This food is no longer in the list")?;
+                let is_new = id.is_none();
                 let e = match id.as_deref().and_then(|id| self.data.food_log.iter().find(|e| e.id == id)) {
                     Some(old) => FoodEntry { at, qty, n, unit: measure, ..old.clone() },
                     None => {
@@ -594,7 +644,12 @@ impl State {
                         }
                     }
                 };
-                self.commit(vec![Op::put("food_log", e.to_row())]);
+                let before = e.qty;
+                let (e, undo) = self.put_entry(e);
+                if is_new || e.qty != before {
+                    let text = format!("{} {} · {} kcal", e.food, measure_label(e.qty, &e.unit), crate::html::kc(e.n.kcal));
+                    self.toast(text, undo, Some(Dlg::Entry { id: Some(e.id.clone()), food_id: e.food_id.clone() }));
+                }
             }
             Dlg::Sport { id, activity_id } => {
                 let minutes = fnum(form, "f-min")?;
@@ -602,17 +657,23 @@ impl State {
                     return Err("Duration?".into());
                 }
                 let start = fat(form)?;
-                let kcal = self.sport_kcal(id.as_deref(), &activity_id, minutes).ok_or("This activity is no longer in the list")?;
+                let intensity = Intensity::parse(&f(form, "f-int"));
+                let kcal = self.sport_kcal(id.as_deref(), &activity_id, minutes, intensity).ok_or("This activity is no longer in the list")?;
                 let old = id.as_deref().and_then(|id| self.data.sport_log.iter().find(|e| e.id == id)).cloned();
                 let e = match old {
-                    Some(o) => SportEntry { start, minutes, kcal, ..o },
+                    Some(o) => SportEntry { start, minutes, kcal, intensity, ..o },
                     None => {
                         let a = self.data.activity(&activity_id).ok_or("This activity is no longer in the list")?;
-                        SportEntry { id: String::new(), start, minutes, activity_id: a.id.clone(), activity: a.name.clone(), kcal }
+                        SportEntry { id: String::new(), start, minutes, activity_id: a.id.clone(), activity: a.name.clone(), kcal, intensity }
                     }
                 };
-                let e = if e.id.is_empty() { SportEntry { id: self.new_id(), ..e } } else { e };
-                self.commit(vec![Op::put("sport_log", e.to_row())]);
+                let is_new = e.id.is_empty();
+                let e = if is_new { SportEntry { id: self.new_id(), ..e } } else { e };
+                let undo = self.commit(vec![Op::put("sport_log", e.to_row())]);
+                if is_new {
+                    let text = format!("{} {} min · {} kcal", e.activity, fmt_qty(e.minutes), crate::html::kc(e.kcal));
+                    self.toast(text, undo, Some(Dlg::Sport { id: Some(e.id.clone()), activity_id: e.activity_id.clone() }));
+                }
             }
             Dlg::Food { id, then_log, .. } => {
                 let name = f(form, "f-name");
@@ -624,53 +685,26 @@ impl State {
                     return Err(format!("kcal per {}?", unit.basis()));
                 }
                 let food_id = id.clone().unwrap_or_else(|| self.new_id());
-                // Portion rows: the food's existing portions in order, then empty rows for new ones.
-                let existing = id.as_deref().and_then(|id| self.data.food(id)).map(|f| f.portions.clone()).unwrap_or_default();
-                let mut ops = Vec::new();
-                let mut portions: Vec<Portion> = Vec::new();
-                for i in (0..).take_while(|i| form.contains_key(&format!("f-pn-{i}"))) {
-                    let pname = f(form, &format!("f-pn-{i}"));
-                    let size = fnum(form, &format!("f-pq-{i}"))?;
-                    let old = existing.get(i);
-                    if pname.is_empty() || unit == Unit::Pc {
-                        if let Some(o) = old {
-                            ops.push(Op::del("portions", &o.id));
-                        }
-                        continue;
-                    }
-                    if matches!(norm_measure(&pname).as_str(), "g" | "ml" | "pc") {
-                        return Err(format!("“{pname}” cannot be a portion name"));
-                    }
-                    if portions.iter().any(|p| p.name.eq_ignore_ascii_case(&pname)) {
-                        return Err(format!("Two portions are called “{pname}”"));
-                    }
-                    if size <= 0.0 {
-                        return Err(format!("How many {} in one “{pname}”?", unit.code()));
-                    }
-                    let pid = old.map(|o| o.id.clone()).unwrap_or_else(|| self.new_id());
-                    portions.push(Portion { id: pid, food_id: food_id.clone(), food: name.clone(), name: pname, size });
-                }
-                let dm = f(form, "f-dqu");
-                let default_portion = portions.iter().find(|p| p.name.eq_ignore_ascii_case(&dm)).map(|p| p.name.clone()).unwrap_or_default();
+                let unit_g = if unit == Unit::G { fnum(form, "f-ug")? } else { 0.0 };
+                let units = unit == Unit::Pc || (unit_g > 0.0 && f(form, "f-dqu") == UNIT);
                 let dq = fnum(form, "f-dq")?;
                 let food = Food {
                     id: food_id,
                     name,
                     unit,
                     per: fnutr(form)?,
-                    default_qty: if dq > 0.0 { dq } else if unit == Unit::Pc || !default_portion.is_empty() { 1.0 } else { 100.0 },
-                    default_portion,
+                    unit_g,
+                    default_qty: if dq > 0.0 { dq } else if units { 1.0 } else { 100.0 },
+                    default_units: units,
                     pinned: f(form, "f-pin") == "1",
                     barcode: f(form, "f-barcode"),
-                    portions: Vec::new(),
+                    tags: parse_tags(&f(form, "f-tags")),
                 };
-                ops.insert(0, Op::put("foods", food.to_row()));
-                ops.extend(portions.iter().map(|p| Op::put("portions", p.to_row())));
-                self.commit(ops);
+                self.commit(vec![Op::put("foods", food.to_row())]);
                 if then_log {
-                    self.close();
-                    self.quick_food(&food.id);
-                    return Ok(true);
+                    // On to its amount, as when it is picked in the Add window.
+                    self.open(Dlg::Entry { id: None, food_id: food.id.clone() });
+                    return Ok(false);
                 }
             }
             Dlg::Activity { id, then_log } => {
@@ -695,12 +729,19 @@ impl State {
                 };
                 self.commit(vec![Op::put("activities", a.to_row())]);
                 if then_log {
-                    self.close();
-                    self.quick_sport(&a.id);
-                    return Ok(true);
+                    self.open(Dlg::Sport { id: None, activity_id: a.id.clone() });
+                    return Ok(false);
                 }
             }
             Dlg::Scan { .. } => {}
+            Dlg::Add { sport } => {
+                // ↵ in the search: the first match.
+                let Some((id, _)) = self.pick_matches(sport).into_iter().next() else {
+                    return Err(if sport { "No activity matches: tap New activity" } else { "No food matches: tap New food" }.into());
+                };
+                self.pick(sport, &id);
+                return Ok(false);
+            }
         }
         self.close();
         Ok(true)
@@ -720,12 +761,7 @@ impl State {
             Dlg::Activity { id: Some(id), .. } => ("activities", id.clone(), self.data.activity(id).map(|a| a.name.clone())),
             _ => return,
         };
-        let mut ops = vec![Op::del(table, &id)];
-        if let Dlg::Food { id: Some(fid), .. } = &d {
-            // The food's portions go with it (and come back with an undo).
-            ops.extend(self.data.food(fid).into_iter().flat_map(|f| f.portions.iter().map(|p| Op::del("portions", &p.id))));
-        }
-        let undo = self.commit(ops);
+        let undo = self.commit(vec![Op::del(table, &id)]);
         self.close();
         self.toast(format!("Deleted {}", what.unwrap_or_default()), undo, None);
     }
@@ -751,17 +787,14 @@ impl State {
     }
 }
 
-/// The food dialog's labels and choices that depend on its unit and portion names.
+/// The food dialog's parts that follow its unit: the basis of the values, and the unit weight and usual
+/// amount (re-drawn from what is typed in them).
 fn unit_lives(form: &Form) -> Vec<Live> {
     let u = Unit::parse(&f(form, "f-unit"));
-    let mut out = vec![Live::Html("f-basis", format!("per {}", u.basis()))];
-    let rows = (0..PN.len()).take_while(|i| form.contains_key(PN[*i])).count();
-    for id in PU.iter().take(rows) {
-        out.push(Live::Html(id, if u == Unit::Pc { String::new() } else { u.code().to_string() }));
-    }
-    let names: Vec<String> = (0..rows).map(|i| f(form, PN[i])).collect();
-    out.push(Live::Html("f-dqu", crate::view::measure_options(u, &names, &f(form, "f-dqu"))));
-    out
+    let ug = fnum(form, "f-ug").unwrap_or(0.0);
+    let units = u == Unit::Pc || (ug > 0.0 && f(form, "f-dqu") == UNIT);
+    let dq = fnum(form, "f-dq").ok().filter(|q| *q > 0.0).unwrap_or(if units { 1.0 } else { 100.0 });
+    vec![Live::Html("f-basis", format!("per {}", u.basis())), Live::Html("f-amt", crate::view::food_amount(u, ug, dq, units))]
 }
 
 /// Fills the food dialog from nutrition-table text pasted into it, and says what was found.
@@ -773,7 +806,7 @@ fn paste_fill(form: &Form) -> Vec<Live> {
     let mut got = Vec::new();
     let mut missing = Vec::new();
     // In the order of the label.
-    for (i, id, name) in [(0, "f-kcal", "kcal"), (3, "f-fat", "fat"), (2, "f-carbs", "carbs"), (4, "f-fibre", "fibre"), (1, "f-protein", "protein")] {
+    for (i, id, name) in [(0, "f-kcal", "kcal"), (2, "f-fibre", "fibre"), (1, "f-protein", "protein")] {
         match found.per[i] {
             Some(x) => {
                 let v = crate::html::field_num(r2(x), false);
@@ -783,24 +816,23 @@ fn paste_fill(form: &Form) -> Vec<Live> {
             None => missing.push(name),
         }
     }
+    // Values per 100 ml are taken as per 100 g: liquids are weighed too.
     let mut relabel = false;
-    let unit = if found.ml { "ml" } else { "g" };
-    if !got.is_empty() && f(&form, "f-unit") != unit {
-        out.push(Live::Value("f-unit", unit.into()));
-        form.insert("f-unit".into(), unit.into());
+    if !got.is_empty() && f(&form, "f-unit") != "g" {
+        out.push(Live::Value("f-unit", "g".into()));
+        form.insert("f-unit".into(), "g".into());
         relabel = true;
     }
     let mut portion_note = String::new();
     if let Some(p) = found.portion {
-        let rows = (0..PN.len()).take_while(|i| form.contains_key(PN[*i])).count();
-        let known = (0..rows).any(|i| parse_num(&f(&form, PQ[i])) == Some(p));
-        if let Some(i) = (0..rows).find(|i| f(&form, PN[*i]).is_empty()).filter(|_| !known) {
-            out.push(Live::Value(PN[i], "portion".into()));
-            out.push(Live::Value(PQ[i], crate::html::field_num(r2(p), false)));
-            form.insert(PN[i].into(), "portion".into());
+        // A printed portion is the unit when the food has none yet, and the usual amount becomes 1 unit.
+        if fnum(&form, "f-ug").unwrap_or(0.0) <= 0.0 {
+            form.insert("f-ug".into(), crate::html::field_num(r2(p), false));
+            form.insert("f-dqu".into(), UNIT.into());
+            form.insert("f-dq".into(), "1".into());
             relabel = true;
         }
-        portion_note = format!("; a portion is {} {unit}", crate::html::field_num(r2(p), false));
+        portion_note = format!("; a portion is {} g", crate::html::field_num(r2(p), false));
     }
     if relabel {
         out.extend(unit_lives(&form));
@@ -810,7 +842,7 @@ fn paste_fill(form: &Form) -> Vec<Live> {
     } else if got.is_empty() {
         "Nothing found yet: the text should hold lines such as “Énergie … kcal” and “Protéines … g”.".to_string()
     } else {
-        let mut m = format!("Found per 100 {unit}: {}{portion_note}.", got.join(", "));
+        let mut m = format!("Found per 100 {}: {}{portion_note}.", if found.ml { "ml, taken as 100 g" } else { "g" }, got.join(", "));
         if !missing.is_empty() {
             m.push_str(&format!(" Not found: {}.", missing.join(", ")));
         }
@@ -821,16 +853,27 @@ fn paste_fill(form: &Form) -> Vec<Live> {
     out
 }
 
-/// Ids of the portion rows of the food dialog (name, size, unit suffix).
-pub const PN: [&str; 8] = ["f-pn-0", "f-pn-1", "f-pn-2", "f-pn-3", "f-pn-4", "f-pn-5", "f-pn-6", "f-pn-7"];
-pub const PQ: [&str; 8] = ["f-pq-0", "f-pq-1", "f-pq-2", "f-pq-3", "f-pq-4", "f-pq-5", "f-pq-6", "f-pq-7"];
-pub const PU: [&str; 8] = ["f-pu-0", "f-pu-1", "f-pu-2", "f-pu-3", "f-pu-4", "f-pu-5", "f-pu-6", "f-pu-7"];
+/// The Add food window's first choice: favourites and often logged foods.
+pub const FAVOURITES: &str = "";
+/// Its last choice: the foods without a tag.
+pub const UNTAGGED: &str = "~";
 
-/// A converted quantity, rounded the way people count it: whole grams, quarter portions.
+/// The quantity after a tap on − or +: one unit more or less, never below half a unit.
+pub fn step_qty(q: f64, dir: f64) -> f64 {
+    if dir > 0.0 {
+        if q < 1.0 { 1.0 } else { q.floor() + 1.0 }
+    } else if q > 1.0 {
+        (q.ceil() - 1.0).max(1.0)
+    } else {
+        0.5
+    }
+}
+
+/// A converted quantity, rounded the way people count it: whole grams, quarter units.
 pub fn round_qty(q: f64, measure: &str) -> f64 {
     match measure {
-        "g" | "ml" if q >= 10.0 => q.round(),
-        "g" | "ml" => (q * 10.0).round() / 10.0,
+        "g" if q >= 10.0 => q.round(),
+        "g" => (q * 10.0).round() / 10.0,
         _ => ((q * 4.0).round() / 4.0).max(0.25),
     }
 }
@@ -852,13 +895,10 @@ mod tests {
         );
         let rice = json!({"id":"rice","name":"Rice","unit":"g","kcal":130,"protein":2.7,"carbs":28,"fat":0.3,"fibre":0.4,"default_qty":250,"pinned":"x"});
         let run = json!({"id":"run","name":"Run","kcal_per_hour":700,"default_min":45});
-        let bag = json!({"id":"bag","name":"Baguette","unit":"g","kcal":274,"protein":9,"carbs":56,"fat":1.2,"fibre":2.7,"default_qty":1,"default_portion":"piece"});
+        let bag = json!({"id":"bag","name":"Baguette","unit":"g","kcal":274,"protein":9,"carbs":56,"fat":1.2,"fibre":2.7,"default_qty":1,"default_portion":"unit","unit_g":250,"tags":"bread"});
         let mut t = Tables::default();
         t.foods.push(rice.as_object().unwrap().clone());
         t.foods.push(bag.as_object().unwrap().clone());
-        for (id, name, size) in [("pb", "piece", 250), ("ps", "slice", 25)] {
-            t.portions.push(json!({"id":id,"food_id":"bag","food":"Baguette","portion":name,"size":size}).as_object().unwrap().clone());
-        }
         t.activities.push(run.as_object().unwrap().clone());
         s.pulled(t);
         s
@@ -969,8 +1009,12 @@ mod tests {
         let mut s = state();
         s.open(Dlg::Activity { id: None, then_log: true });
         assert!(s.save(&form(&[("f-name", "Hike"), ("f-kph", ""), ("f-dmin", "120")])).is_err());
-        s.save(&form(&[("f-name", "Hike"), ("f-kph", "450"), ("f-dmin", "120")])).unwrap();
-        assert_eq!(s.data.activities.iter().find(|a| a.name == "Hike").unwrap().met, 6.0, "450 kcal/h at 75 kg");
+        assert_eq!(s.save(&form(&[("f-name", "Hike"), ("f-kph", "450"), ("f-dmin", "120")])), Ok(false), "on to the session form");
+        let hike = s.data.activities.iter().find(|a| a.name == "Hike").unwrap().clone();
+        assert_eq!(hike.met, 6.0, "450 kcal/h at 75 kg");
+        assert_eq!(s.dlg, Some(Dlg::Sport { id: None, activity_id: hike.id.clone() }));
+        assert!(s.data.sport_log.is_empty(), "nothing logged until the amount is given");
+        s.save(&form(&[("f-min", "120"), ("f-date", "2026-12-01"), ("f-time", "10:00")])).unwrap();
         let e = &s.data.sport_log[0];
         assert_eq!((e.activity.as_str(), e.minutes, e.kcal), ("Hike", 120.0, 900.0));
         assert_eq!(time::fmt_hm(e.start), "10:00");
@@ -978,97 +1022,143 @@ mod tests {
     }
 
     #[test]
-    fn portions_in_the_log() {
+    fn units_in_the_log() {
         let mut s = state();
-        // One tap: the usual portion.
+        // One tap: the usual amount, 1 unit.
         s.quick_food("bag");
         let e = s.data.food_log[0].clone();
-        assert_eq!((e.qty, e.unit.as_str(), e.n.kcal), (1.0, "piece", 685.0));
-        assert!(s.toast.as_ref().unwrap().text.contains("1× piece"));
-        // Switching the measure keeps the amount of food: 1 baguette = 250 g = 10 slices.
+        assert_eq!((e.qty, e.unit.as_str(), e.n.kcal), (1.0, "unit", 685.0));
+        assert!(s.toast.as_ref().unwrap().text.contains("Baguette ×1"));
+        // Switching to grams keeps the amount of food: 1 baguette = 250 g, and the box loses its − / +.
         s.open(Dlg::Entry { id: Some(e.id.clone()), food_id: "bag".into() });
-        assert_eq!(s.qu_prev, "piece");
+        assert_eq!(s.qu_prev, "unit");
         let lv = s.live(&form(&[("f-qty", "1"), ("f-qu", "g")]), "f-qu");
-        assert!(lv.contains(&Live::Value("f-qty", "250".into())));
-        let lv = s.live(&form(&[("f-qty", "250"), ("f-qu", "slice")]), "f-qu");
-        assert!(lv.contains(&Live::Value("f-qty", "10".into())));
-        s.save(&form(&[("f-qty", "3"), ("f-qu", "slice"), ("f-date", "2026-12-01"), ("f-time", "12:00")])).unwrap();
+        assert!(lv.iter().any(|l| matches!(l, Live::Html("f-qbox", h) if h.contains(r#"value="250""#) && !h.contains("step"))), "{lv:?}");
+        let lv = s.live(&form(&[("f-qty", "500"), ("f-qu", "unit")]), "f-qu");
+        assert!(lv.iter().any(|l| matches!(l, Live::Html("f-qbox", h) if h.contains(r#"value="2""#) && h.contains(r#"data-a="step""#))));
+        s.save(&form(&[("f-qty", "3"), ("f-qu", "unit"), ("f-date", "2026-12-01"), ("f-time", "12:00")])).unwrap();
         let e = &s.data.food_log[0];
-        assert_eq!((e.qty, e.unit.as_str()), (3.0, "slice"));
-        assert!((e.n.kcal - 205.5).abs() < 1e-9);
+        assert_eq!((e.qty, e.unit.as_str(), e.n.kcal), (3.0, "unit", 2055.0));
         // A new entry in grams.
         s.open(Dlg::Entry { id: None, food_id: "bag".into() });
         s.save(&form(&[("f-qty", "50"), ("f-qu", "g"), ("f-date", "2026-12-01"), ("f-time", "12:00")])).unwrap();
         assert_eq!(s.data.food_log.iter().find(|e| e.unit == "g").unwrap().n.kcal, 137.0);
+        // − / +: one unit at a time, down to half a unit.
+        assert_eq!([step_qty(1.0, 1.0), step_qty(1.5, 1.0), step_qty(0.5, 1.0), step_qty(2.5, -1.0), step_qty(1.0, -1.0), step_qty(0.5, -1.0)], [2.0, 2.0, 1.0, 2.0, 0.5, 0.5]);
     }
 
     #[test]
-    fn food_with_portions() {
+    fn same_time_merges() {
+        let mut s = state();
+        // Twice the same food, counted the same way, at the same time: one entry ×2.
+        s.quick_food("bag");
+        s.quick_food("bag");
+        assert_eq!(s.data.food_log.len(), 1);
+        let e = s.data.food_log[0].clone();
+        assert_eq!((e.qty, e.n.kcal), (2.0, 1370.0));
+        assert!(s.toast.as_ref().unwrap().text.contains("×2"));
+        s.undo();
+        assert_eq!((s.data.food_log.len(), s.data.food_log[0].qty), (1, 1.0), "undo takes the second one back out");
+        // In grams it is another entry; moved to another time it stays apart.
+        s.open(Dlg::Entry { id: None, food_id: "bag".into() });
+        s.save(&form(&[("f-qty", "50"), ("f-qu", "g"), ("f-date", "2026-12-01"), ("f-time", "12:00")])).unwrap();
+        s.open(Dlg::Entry { id: None, food_id: "bag".into() });
+        s.save(&form(&[("f-qty", "1"), ("f-qu", "unit"), ("f-date", "2026-12-01"), ("f-time", "08:00")])).unwrap();
+        assert_eq!(s.data.food_log.len(), 3);
+        // Editing that one onto 12:00 merges it into the 12:00 unit entry, and the edited one goes.
+        let early = s.data.food_log.iter().find(|e| time::fmt_hm(e.at) == "08:00").unwrap().id.clone();
+        s.open(Dlg::Entry { id: Some(early.clone()), food_id: "bag".into() });
+        s.save(&form(&[("f-qty", "1"), ("f-qu", "unit"), ("f-date", "2026-12-01"), ("f-time", "12:00")])).unwrap();
+        assert_eq!(s.data.food_log.len(), 2);
+        assert!(s.data.food_log.iter().all(|e| e.id != early));
+        assert_eq!(s.data.food_log.iter().find(|e| e.unit == "unit").unwrap().qty, 2.0);
+        s.undo();
+        assert_eq!(s.data.food_log.len(), 3);
+    }
+
+    #[test]
+    fn food_with_a_unit() {
         let mut s = state();
         s.open(Dlg::Food { id: None, prefill: None, then_log: false });
-        let base = [("f-name", "Pain de mie"), ("f-unit", "g"), ("f-kcal", "263"), ("f-protein", "8"), ("f-dq", "2"), ("f-dqu", "tranche")];
+        let base = [("f-name", "Pain de mie"), ("f-unit", "g"), ("f-kcal", "263"), ("f-protein", "8"), ("f-dq", "2"), ("f-dqu", "unit")];
         let with = |extra: &[(&'static str, &'static str)]| {
             let mut v: Vec<(&str, &str)> = base.to_vec();
             v.extend_from_slice(extra);
             form(&v)
         };
-        assert!(s.save(&with(&[("f-pn-0", "g"), ("f-pq-0", "10")])).unwrap_err().contains("cannot be a portion"));
-        assert!(s.save(&with(&[("f-pn-0", "PC"), ("f-pq-0", "10")])).is_err());
-        assert!(s.save(&with(&[("f-pn-0", "tranche"), ("f-pq-0", "")])).unwrap_err().contains("How many g"));
-        assert!(s.save(&with(&[("f-pn-0", "tranche"), ("f-pq-0", "27"), ("f-pn-1", "Tranche"), ("f-pq-1", "30")])).is_err());
-        s.save(&with(&[("f-pn-0", "tranche"), ("f-pq-0", "27"), ("f-pn-1", "paquet"), ("f-pq-1", "500"), ("f-pn-2", ""), ("f-pq-2", "")])).unwrap();
+        assert!(s.save(&with(&[("f-ug", "x")])).is_err());
+        s.save(&with(&[("f-ug", "27"), ("f-tags", "Bread, breakfast")])).unwrap();
         let f = s.data.foods.iter().find(|f| f.name == "Pain de mie").unwrap().clone();
-        assert_eq!(f.measures(), vec!["g", "tranche", "paquet"]);
-        assert_eq!(f.default_amount(), (2.0, "tranche".to_string()));
-        assert_eq!(s.tables.portions.len(), 4);
-        // Editing: emptying a row deletes that portion; renaming the food renames its portions' food column.
+        assert_eq!(f.measures(), vec!["g", "unit"]);
+        assert_eq!(f.default_amount(), (2.0, "unit".to_string()));
+        assert_eq!(f.tags, vec!["bread", "breakfast"]);
+        // Without a unit weight, the usual amount is in grams.
         s.open(Dlg::Food { id: Some(f.id.clone()), prefill: None, then_log: false });
-        let mut v = vec![("f-name", "Pain de mie complet"), ("f-unit", "g"), ("f-kcal", "250"), ("f-dq", "100"), ("f-dqu", "g")];
-        v.extend([("f-pn-0", "tranche"), ("f-pq-0", "28"), ("f-pn-1", ""), ("f-pq-1", "500"), ("f-pn-2", ""), ("f-pq-2", ""), ("f-pn-3", ""), ("f-pq-3", "")]);
-        s.save(&form(&v)).unwrap();
+        s.save(&form(&[("f-name", "Pain de mie"), ("f-unit", "g"), ("f-kcal", "250"), ("f-ug", ""), ("f-dq", "2"), ("f-dqu", "unit"), ("f-tags", "bread, breakfast")])).unwrap();
         let f = s.data.food(&f.id).unwrap().clone();
-        assert_eq!(f.measures(), vec!["g", "tranche"]);
-        assert_eq!(f.portions[0].size, 28.0);
-        assert_eq!(f.default_amount(), (100.0, "g".to_string()));
-        assert_eq!(s.tables.portions.iter().filter(|r| text(r, "food") == "Pain de mie complet").count(), 1);
+        assert_eq!((f.measures(), f.default_amount()), (vec!["g".to_string()], (2.0, "g".to_string())));
+        // A food per unit has no grams at all.
+        s.open(Dlg::Food { id: None, prefill: None, then_log: false });
+        s.save(&form(&[("f-name", "Egg"), ("f-unit", "unit"), ("f-kcal", "72"), ("f-ug", "50"), ("f-dq", "")])).unwrap();
+        let egg = s.data.foods.iter().find(|f| f.name == "Egg").unwrap();
+        assert_eq!((egg.unit_g, egg.default_amount()), (0.0, (1.0, "unit".to_string())));
+        // The unit select redraws the amounts; the unit weight redraws the usual amount's choices.
+        s.open(Dlg::Food { id: None, prefill: None, then_log: false });
+        let lv = s.live(&form(&[("f-unit", "unit"), ("f-dq", "")]), "f-unit");
+        assert!(lv.contains(&Live::Html("f-basis", "per unit".into())));
+        assert!(lv.iter().any(|l| matches!(l, Live::Html("f-amt", h) if !h.contains("f-ug"))));
+        let lv = s.live(&form(&[("f-ug", "30"), ("f-dqu", "g")]), "f-ug");
+        assert!(lv.iter().any(|l| matches!(l, Live::Html("f-dqu", h) if h.contains(r#"value="unit""#))));
         // A new food needs its kcal per 100 g.
         s.open(Dlg::Food { id: None, prefill: None, then_log: false });
         assert!(s.save(&form(&[("f-name", "X"), ("f-unit", "g"), ("f-kcal", ""), ("f-dq", "")])).unwrap_err().contains("per 100 g"));
-        // Deleting a food deletes its portions, and undo brings them back.
-        s.open(Dlg::Food { id: Some("bag".into()), prefill: None, then_log: false });
-        s.delete();
-        assert_eq!(s.tables.portions.len(), 1);
-        s.undo();
-        assert_eq!(s.data.food("bag").unwrap().portions.len(), 2);
+        // A typed group shows as a pressed button.
+        let lv = s.live(&form(&[("f-tags", "bread, snacks")]), "f-tags");
+        assert!(lv.iter().any(|l| matches!(l, Live::Html("f-tagchips", h) if h.contains(r#"data-v="snacks" aria-pressed="true""#) && h.contains(r#"data-v="breakfast" aria-pressed="false""#))));
+    }
+
+    #[test]
+    fn browse_by_group() {
+        let mut s = state();
+        s.open(Dlg::Add { sport: false });
+        assert_eq!(s.pick_tag, FAVOURITES);
+        assert_eq!(s.pick_list(false), vec!["rice"], "the pinned food");
+        s.pick_tag = "bread".into();
+        assert_eq!(s.pick_list(false), vec!["bag"]);
+        s.pick_tag = UNTAGGED.into();
+        assert_eq!(s.pick_list(false), vec!["rice"]);
+        // The search finds a group's foods by its name too.
+        s.pick_q = "brea".into();
+        assert_eq!(s.pick_matches(false), vec![("bag".to_string(), "Baguette".to_string())]);
+        // A food created from a group belongs to it.
+        s.pick_tag = "bread".into();
+        s.open(Dlg::Food { id: None, prefill: None, then_log: true });
+        assert!(crate::view::dialog(&s).contains(r#"id="f-tags" data-i="f-tags" value="bread""#));
+        assert_eq!(s.pick_list(true), vec!["run"]);
     }
 
     #[test]
     fn paste_a_label() {
         let mut s = state();
         s.open(Dlg::Food { id: None, prefill: None, then_log: false });
-        let mut fm = form(&[("f-unit", "g"), ("f-dqu", "g"), ("f-pn-0", ""), ("f-pq-0", ""), ("f-pn-1", ""), ("f-pq-1", "")]);
+        let mut fm = form(&[("f-unit", "unit"), ("f-dqu", "g"), ("f-ug", "")]);
         fm.insert("f-paste".into(), "Pour 100 ml | par verre (250 ml)\nÉnergie 190 kJ / 45 kcal\nGlucides 10,4 g\nProtéines 0,7 g".into());
         let lv = s.live(&fm, "f-paste");
         assert!(lv.contains(&Live::Value("f-kcal", "45".into())));
-        assert!(lv.contains(&Live::Value("f-carbs", "10.4".into())));
-        assert!(lv.contains(&Live::Value("f-unit", "ml".into())));
-        assert!(lv.contains(&Live::Value("f-pn-0", "portion".into())));
-        assert!(lv.contains(&Live::Value("f-pq-0", "250".into())));
-        assert!(lv.contains(&Live::Html("f-basis", "per 100 ml".into())));
+        assert!(lv.contains(&Live::Value("f-unit", "g".into())), "millilitres are taken as grams");
+        assert!(lv.contains(&Live::Html("f-basis", "per 100 g".into())));
+        assert!(lv.iter().any(|l| matches!(l, Live::Html("f-amt", h) if h.contains(r#"value="250""#))), "the glass is the unit");
         let msg = lv.iter().find_map(|l| if let Live::Html("f-pmsg", m) = l { Some(m.clone()) } else { None }).unwrap();
-        assert!(msg.contains("45 kcal") && msg.contains("Not found: fat, fibre"), "{msg}");
+        assert!(msg.contains("45 kcal") && msg.contains("Not found: fibre") && msg.contains("taken as 100 g"), "{msg}");
     }
 
     #[test]
     fn fill_from_a_label() {
         let mut s = state();
         s.open(Dlg::Food { id: None, prefill: None, then_log: false });
-        let it = OffItem { name: "Biscuits".into(), per: Nutr { kcal: 480.0, ..Default::default() }, unit: Unit::G, portion: 12.5, portion_name: "Biscuit".into(), ..Default::default() };
+        let it = OffItem { name: "Biscuits".into(), per: Nutr { kcal: 480.0, ..Default::default() }, unit: Unit::G, portion: 12.5, ..Default::default() };
         let lv = s.item_fill(&it);
-        assert!(lv.contains(&Live::Value("f-pn-0", "biscuit".into())));
-        assert!(lv.contains(&Live::Value("f-pq-0", "12.5".into())));
-        assert!(lv.contains(&Live::Value("f-dqu", "biscuit".into())));
-        assert!(lv.contains(&Live::Value("f-dq", "1".into())));
+        assert!(lv.iter().any(|l| matches!(l, Live::Html("f-amt", h) if h.contains(r#"id="f-ug" data-i="f-ug" inputmode="decimal" value="12.5""#) && h.contains(r#"<option value="unit" selected>"#))));
         assert!(lv.contains(&Live::Value("f-kcal", "480".into())));
     }
 

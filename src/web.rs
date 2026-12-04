@@ -485,9 +485,8 @@ async fn found_code(raw: String) {
     let then_log = with(|s| matches!(s.dlg, Some(Dlg::Scan { then_log: true })));
     if let Some(id) = with(|s| s.food_by_barcode(&code).map(|f| f.id.clone())) {
         if then_log {
-            close_dialog();
-            with(|s| s.quick_food(&id));
-            changed();
+            with(|s| s.open(Dlg::Entry { id: None, food_id: id }));
+            open_dialog();
         } else {
             with(|s| s.open(Dlg::Food { id: Some(id), prefill: None, then_log: false }));
             open_dialog();
@@ -586,10 +585,6 @@ fn on_click(e: web_sys::Event) {
                 win().scroll_to_with_x_and_y(0.0, 0.0);
             }
         }
-        "qf" => {
-            with(|s| s.quick_food(&id));
-            changed();
-        }
         "entry" => {
             let d = with(|s| {
                 s.data.food_log.iter().find(|e| e.id == id).map(|e| Dlg::Entry { id: Some(id.clone()), food_id: e.food_id.clone() })
@@ -606,13 +601,62 @@ fn on_click(e: web_sys::Event) {
                 open_dialog();
             }
         }
-        "qs" | "new-food" | "new-food-log" | "edit-food" | "new-act" | "new-act-log" | "edit-act" | "scan-log" | "scan-dict" => {
+        "add-food" | "add-sport" => {
+            with(|s| s.open(Dlg::Add { sport: act == "add-sport" }));
+            open_dialog();
+        }
+        "pick" => {
+            let sport = with(|s| matches!(s.dlg, Some(Dlg::Add { sport: true })));
+            with(|s| s.pick(sport, &id));
+            open_dialog();
+        }
+        "ptag" => {
+            // A tag of the Add food window: its foods, and the tag buttons redrawn.
+            let (tags, list) = with(|s| {
+                s.pick_tag = v.clone();
+                (view::pick_tags(s), view::pick_results(s, false))
+            });
+            set_html("ptags", &tags);
+            set_html("plist", &list);
+        }
+        "tag" => {
+            // A tag button of the food form: in or out of the comma-separated field (which redraws the buttons).
+            if let Some(i) = input_el("f-tags") {
+                i.set_value(&crate::model::toggle_tag(&i.value(), &v));
+                fire_input(&i);
+            }
+        }
+        "step" => {
+            // − / + around a quantity counted in units.
+            if let Some(i) = input_el("f-qty") {
+                let q = crate::model::parse_num(&i.value()).unwrap_or(0.0);
+                i.set_value(&crate::html::field_num(crate::state::step_qty(q, v.parse().unwrap_or(1.0)), false));
+                fire_input(&i);
+            }
+        }
+        "int" => {
+            // The intensity buttons of the sport form: one pressed, its value in the hidden f-int.
+            if let Some(seg) = a.parent_element() {
+                if let Ok(list) = seg.query_selector_all("button") {
+                    for i in 0..list.length() {
+                        if let Some(b) = list.get(i).and_then(|n| n.dyn_into::<Element>().ok()) {
+                            let _ = b.set_attribute("aria-pressed", if b == a { "true" } else { "false" });
+                        }
+                    }
+                }
+            }
+            if let Some(i) = input_el("f-int") {
+                i.set_value(&v);
+                fire_input(&i);
+            }
+        }
+        "new-food" | "new-food-log" | "edit-food" | "new-act" | "new-act-log" | "edit-act" | "scan-log" | "scan-dict" => {
             let d = match act.as_str() {
-                "qs" => Dlg::Sport { id: None, activity_id: id },
                 "new-food" => Dlg::Food { id: None, prefill: None, then_log: false },
                 "new-food-log" => Dlg::Food {
                     id: None,
-                    prefill: Some(OffItem { name: v, ..Default::default() }),
+                    // What was typed in the Add window becomes its name.
+                    prefill: Some(OffItem { name: with(|s| s.pick_q.trim().to_string()), ..Default::default() }),
                     then_log: true,
                 },
                 "edit-food" => Dlg::Food { id: Some(id), prefill: None, then_log: false },
@@ -734,9 +778,14 @@ fn on_submit(e: web_sys::Event) {
                 return;
             }
             match with(|s| s.save(&values)) {
-                Ok(_) => {
+                Ok(true) => {
                     close_dialog();
                     changed();
+                }
+                Ok(false) => {
+                    // Saved, and on to the next step (a new food's amount, say).
+                    changed();
+                    open_dialog();
                 }
                 Err(msg) => set_html("f-err", &crate::html::esc(&msg)),
             }
@@ -770,12 +819,17 @@ fn on_input(e: web_sys::Event) {
     let Some(kind) = t.get_attribute("data-i") else { return };
     let value = t.dyn_ref::<HtmlInputElement>().map(|i| i.value()).or_else(|| t.dyn_ref::<HtmlSelectElement>().map(|s| s.value())).unwrap_or_default();
     match kind.as_str() {
-        "food-q" => {
-            let h = with(|s| {
-                s.food_q = value;
-                view::food_chips(s)
+        "pick-q" => {
+            let (h, typing) = with(|s| {
+                s.pick_q = value;
+                let sport = matches!(s.dlg, Some(Dlg::Add { sport: true }));
+                (view::pick_results(s, sport), !s.pick_q.trim().is_empty())
             });
-            set_html("fchips", &h);
+            set_html("plist", &h);
+            // While typing, the search covers every food: the tags step aside.
+            if let Some(f) = el("ptags").and_then(|e| e.dyn_into::<HtmlElement>().ok()) {
+                f.set_hidden(typing);
+            }
         }
         "dict-q" => {
             let h = with(|s| {
@@ -810,8 +864,9 @@ fn on_pointer(e: web_sys::Event) {
         return;
     }
     let sx = (pe.client_x() as f64 - r.left()) / r.width() * chart::W;
-    let x = chart::minute_at(sx);
-    let (geo, vals, day) = with(|s| (chart::cross(&s.data, s.day, s.now, x), chart::values_at(&s.data, s.day, x), s.day));
+    let (from, len) = with(|s| chart::frame(&s.data, s.day));
+    let x = chart::minute_at(sx, len);
+    let (geo, vals) = with(|s| (chart::cross(&s.data, s.day, s.now, x), chart::values_at(&s.data, s.day, x)));
     let (cx, yb, ye) = geo;
     let set = |sel: &str, attrs: &[(&str, String)]| {
         if let Ok(Some(n)) = svg.query_selector(sel) {
@@ -825,7 +880,7 @@ fn on_pointer(e: web_sys::Event) {
     set(".cxb", &[("cx", format!("{cx:.1}")), ("cy", format!("{yb:.1}"))]);
     set(".cxe", &[("cx", format!("{cx:.1}")), ("cy", format!("{ye:.1}"))]);
     let (b, ea) = vals;
-    let at = time::day_start(day) + x;
+    let at = from + x;
     set_html("chr", &format!("{} · burnt <b>{}</b> · eaten <b>{}</b> · <b>{}</b>", time::fmt_hm(at), kc(b), kc(ea), signed(ea - b)));
 }
 
@@ -918,7 +973,10 @@ pub fn start() {
     if let Some(s) = store() {
         let _ = s.remove_item(K_AI);
     }
-    st.outbox = load(K_OUTBOX).and_then(|v| v.as_array().map(|a| a.iter().filter_map(Op::from_json).collect())).unwrap_or_default();
+    // Changes waiting to be sent, minus any to a table the app no longer has (portions, before units).
+    st.outbox = load(K_OUTBOX)
+        .and_then(|v| v.as_array().map(|a| a.iter().filter_map(Op::from_json).filter(|op| crate::model::TABLES.contains(&op.table.as_str())).collect()))
+        .unwrap_or_default();
     st.last_sync = load(K_SYNC).and_then(|v| v.as_i64());
     let tables = load(K_TABLES).map(|v| Tables::from_json(&v)).unwrap_or_default();
     st.pulled(tables);

@@ -3,10 +3,10 @@
 //! The copy may run row by row ("Glucides 60 g") or column by column (all the names, then all the
 //! numbers); both are handled. Values per portion, %RI and "of which" rows are skipped.
 
-/// What was found. `per` follows `model::NUTR_KEYS`: kcal, protein, carbs, fat, fibre.
+/// What was found. `per` follows `model::NUTR_KEYS`: kcal, protein, fibre.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Found {
-    pub per: [Option<f64>; 5],
+    pub per: [Option<f64>; 3],
     /// The table is per 100 ml.
     pub ml: bool,
     /// The size of one portion in g or ml, when printed.
@@ -22,11 +22,13 @@ enum Key {
 }
 
 const ENERGY: [&str; 7] = ["énergie", "energie", "energy", "valeur énergétique", "brennwert", "energia", "energía"];
-const WORDS: [(usize, &[&str]); 4] = [
-    (3, &["matières grasses", "matieres grasses", "lipides", "graisses", "fat", "fett", "grassi", "grasas", "vetten"]),
-    (2, &["glucides", "carbohydrate", "kohlenhydrate", "carboidrati", "hidratos de carbono", "koolhydraten", "glucide"]),
-    (4, &["fibres", "fibre", "fiber", "ballaststoffe", "fibra", "vezels"]),
-    (1, &["protéines", "proteines", "protein", "eiweiß", "eiweiss", "proteine", "proteínas", "eiwitten"]),
+/// Rows by name: the index in `per`, or None for a row the app does not keep (fat, carbohydrate), which
+/// still takes its number so the values of a table copied column by column stay in line.
+const WORDS: [(Option<usize>, &[&str]); 4] = [
+    (None, &["matières grasses", "matieres grasses", "lipides", "graisses", "fat", "fett", "grassi", "grasas", "vetten"]),
+    (None, &["glucides", "carbohydrate", "kohlenhydrate", "carboidrati", "hidratos de carbono", "koolhydraten", "glucide"]),
+    (Some(2), &["fibres", "fibre", "fiber", "ballaststoffe", "fibra", "vezels"]),
+    (Some(1), &["protéines", "proteines", "protein", "eiweiß", "eiweiss", "proteine", "proteínas", "eiwitten"]),
 ];
 /// Sub-rows and rows we skip. Checked before the nutrients: "acides gras saturés" is not "fat".
 const OTHER: [&str; 24] = [
@@ -49,7 +51,7 @@ fn key_of(line: &str) -> Option<(Key, usize)> {
     for (k, words) in WORDS {
         for w in words {
             if let Some(i) = line.find(w) {
-                return Some((Key::Nutr(k), i + w.len()));
+                return Some((k.map_or(Key::Other, Key::Nutr), i + w.len()));
             }
         }
     }
@@ -210,7 +212,7 @@ pub fn parse(text: &str) -> Found {
 mod tests {
     use super::*;
 
-    fn vals(f: &Found) -> [Option<f64>; 5] {
+    fn vals(f: &Found) -> [Option<f64>; 3] {
         f.per
     }
 
@@ -226,7 +228,7 @@ Fibres alimentaires 2,5 g 0,8 g
 Protéines 5 g 1,5 g 3%
 Sel 0,4 g 0,12 g 2%";
         let f = parse(t);
-        assert_eq!(vals(&f), [Some(250.0), Some(5.0), Some(30.5), Some(12.0), Some(2.5)]);
+        assert_eq!(vals(&f), [Some(250.0), Some(5.0), Some(2.5)]);
         assert_eq!(f.portion, Some(30.0));
         assert!(!f.ml);
     }
@@ -235,7 +237,7 @@ Sel 0,4 g 0,12 g 2%";
     fn english_kj_only_and_traces() {
         let t = "Nutrition per 100ml\nEnergy 180kJ\nFat traces\nof which saturates 0g\nCarbohydrate 10.4g\nof which sugars 10.4g\nProtein 0.7g\nSalt 0g";
         let f = parse(t);
-        assert_eq!(vals(&f), [Some(43.0), Some(0.7), Some(10.4), Some(0.0), None]);
+        assert_eq!(vals(&f), [Some(43.0), Some(0.7), None]);
         assert!(f.ml);
     }
 
@@ -244,7 +246,7 @@ Sel 0,4 g 0,12 g 2%";
         // Google Lens often copies a table one column at a time.
         let t = "Valeurs nutritionnelles\npour 100 g\nÉnergie\nMatières grasses\ndont acides gras saturés\nGlucides\ndont sucres\nFibres\nProtéines\nSel\n1046 kJ\n250 kcal\n12 g\n1,5 g\n30,5 g\n21 g\n2,5 g\n5 g\n0,4 g";
         let f = parse(t);
-        assert_eq!(vals(&f), [Some(250.0), Some(5.0), Some(30.5), Some(12.0), Some(2.5)]);
+        assert_eq!(vals(&f), [Some(250.0), Some(5.0), Some(2.5)], "fat and carbs still take their numbers");
         assert_eq!(parse("pour 100 g\npar galette (7,5 g)\nénergie 381 kcal").portion, Some(7.5));
         assert_eq!(parse("Per 100g Per bar (25g)\nEnergy 450kcal").portion, Some(25.0));
     }
@@ -253,7 +255,7 @@ Sel 0,4 g 0,12 g 2%";
     fn merged_and_odd_lines() {
         let t = "Energie (kJ/kcal) 1569/375\nLipides 15 g dont saturés 9 g\nGlucides <0,5 g\nProtéines 26g\n1 tranche = 20 g";
         let f = parse(t);
-        assert_eq!(vals(&f), [Some(375.0), Some(26.0), Some(0.5), Some(15.0), None]);
+        assert_eq!(vals(&f), [Some(375.0), Some(26.0), None]);
         assert_eq!(f.portion, Some(20.0));
         assert_eq!(parse("nothing useful here"), Found::default());
     }

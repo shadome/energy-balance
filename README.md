@@ -15,7 +15,7 @@ The app talks to your spreadsheet through a small Apps Script web app, [`apps-sc
 1. Open the spreadsheet (a new, empty one is fine), then **Extensions → Apps Script**.
 2. Replace the script's code with the contents of `apps-script/Code.gs`, then save.
 3. Pick `setup` in the function list and press **Run**. Google asks for permission: choose your account, then **Advanced → Go to … (unsafe)** and **Allow**. The warning is shown for any script you add yourself. The only permission asked is to *view and manage spreadsheets that this application has been installed in*: the script's first line, `@OnlyCurrentDoc`, limits it to this one spreadsheet. It sends nothing anywhere else. You can withdraw it at any time in your Google account (Security → Third-party apps with account access). `setup`:
-   - creates the tabs `foods`, `portions`, `activities`, `food_log`, `sport_log` and `settings`, with their column headers. The lists start empty: add foods and activities in the app, or ask Claude with the `food-entries` skill to fill them;
+   - creates the tabs `foods`, `activities`, `food_log`, `sport_log` and `settings`, with their column headers. The lists start empty: add foods and activities in the app, or ask Claude with the `food-entries` skill to fill them;
    - writes an **API key** to the execution log, shown below the code. Copy it.
    
    Running it again is safe: it changes nothing that is already there.
@@ -29,28 +29,30 @@ If the script is not attached to the spreadsheet, add a script property `SHEET_I
 The key is what protects the sheet: anyone who has both the URL and the key can read and change your log. To change the key, edit the `API_KEY` script property.
 
 ## Using it
-- **Day**: what you ate and burnt for the day. A day runs from 04:00 to 04:00, so a midnight snack belongs to the evening before. Swipe your finger over the chart to read values at any time.
-  - **One tap on a food** logs its usual amount now (*Baguette 1× piece*, *Rice 200 g*). The bar that pops up offers **Edit** (quantity, time) and **Undo**.
-  - **Logging only asks how much**: the quantity, in grams (or ml) or in any portion of the food (*3 slices*, *1 piece*), or the duration for sport. The kcal and macros follow; to change them, edit the food or the activity.
-  - **Search** finds any food of your list. If nothing matches, **New food** creates it (values per 100 g) and logs it. **New** above the search does the same.
-  - **Scan** reads a barcode, or a QR code that carries the product number (GS1 Digital Link), with the camera. A food you already have is logged at once. An unknown one is looked up on Open Food Facts, and the form opens pre-filled.
-  - **No barcode, or a product Open Food Facts doesn't know**: *Scan → No barcode: type it in*, or **New**, then **Paste label**, see below.
-  - **Sport**: a tap on an activity asks for the duration and the start. The start follows *now − duration* until you change it. The kcal follow the activity's kcal per hour. **New** creates an activity (its kcal per hour) and logs a session of its usual duration.
-  - **Times** go by quarter hours (13:00, 13:15…): ‹ › step by 15 minutes, a tap on the time opens a grid of hours and quarters. A new entry starts at the current quarter (13:12 → 13:00).
+Every screen fits the phone: the header, the totals and the chart stay put, and only the lists scroll. Forms open full screen, one field under the other.
+- **Day**: what you ate and burnt for the day. A day runs from 04:00 to 04:00, so a midnight snack belongs to the evening before. The chart covers your awake hours (wake-up to bedtime); swipe your finger over it to read values at any time.
+  - **Add food** opens a full-screen window: ★ **Favourites** first (your starred foods, then the most logged of the last 30 days), the **tags** of your foods (*Pastries*, *Proteins*, *Home cooked*…, and *Other* for foods without one) to browse a fraction of the list, and a **search** over every food, by name or tag. A pick asks the amount, then logs it; the bar that pops up offers **Edit** and **Undo**.
+  - **Nothing matches?** *New food “…”* creates it (its name is what you typed, its tag the one you were browsing), then asks the amount and logs it. **Scan** is there too.
+  - **Amounts** are in grams or in **units**: one croissant, one slice, one bar, one egg is 1 unit, whatever the food. A food counted in units gets − and + around the number. A food with a unit weight can be counted either way, and switching keeps the amount of food (×2 croissants ↔ 110 g). There are no millilitres: liquids are weighed (a label per 100 ml is read as per 100 g).
+  - **The same food, counted the same way, at the same time, is one entry**: logging a second croissant at 08:00 makes *Croissant ×2*, never two rows. Moving an entry onto another of the same food and time merges them too.
+  - **Scan** reads a barcode, or a QR code that carries the product number (GS1 Digital Link), with the camera. A food you already have goes to its amount. An unknown one is looked up on Open Food Facts, and the form opens pre-filled.
+  - **No barcode, or a product Open Food Facts doesn't know**: *Scan → No barcode: type it in*, or **New food**, then **Paste label**, see below.
+  - **Add sport**: your favourites and activities, and a search. A pick asks the duration and the start, which follows *now − duration* until you change it. The kcal follow the activity's kcal per hour; **Low −15 %** or **Extra +15 %** when a session felt easier or harder than usual. Activities have plain names (*Cycling*, not *Cycling 18 km/h*): their rate is an average.
+  - **Times** go by half hours (13:00, 13:30): ‹ › step by 30 minutes, a tap on the time opens a grid of hours and :00 / :30. A new entry starts at the current half hour (13:12 → 13:00).
   - Tap any logged row to change or delete it.
 - **Month**: each day shows its balance (eaten − burnt), the kcal eaten and the sport time. The coloured bar shows a surplus (blue) or a deficit (orange), and is full at 1000 kcal. Tap a day to open it.
-- **Foods / Sport**: your lists. A food has its values per 100 g (or per 100 ml) and its portions: what one piece, slice, glass… weighs. Its usual amount can be in grams or in one of its portions. An activity has its total kcal per hour at your weight (from a table or a heart-rate watch). Behind it, the sheet keeps its MET (kcal per hour ÷ your weight), which is never shown, so the rate follows your weight. ★ pins an item so it is always among the one-tap buttons. The rest of the buttons are your most-logged items of the last 30 days. **Look up** fills a food from Open Food Facts.
-- **⚙**: your weight, height, age, sex and daily life (for the maintenance estimate), or a maintenance you type; the sleep window and the sleep/awake ratio; the sheet connection. Saving a new weight rescales the kcal per hour of every activity (the bar that pops up offers **Undo**). Past sessions keep their kcal.
+- **Foods / Sport**: your lists. A food has its kcal, protein and fibre per 100 g (or per unit when its weight is unknown), the weight of one unit if it has one, its usual amount and its tags. An activity has its total kcal per hour at your weight (from a table or a heart-rate watch). Behind it, the sheet keeps its MET (kcal per hour ÷ your weight), which is never shown, so the rate follows your weight. ★ puts an item among the favourites. **Look up** fills a food from Open Food Facts.
+- **⚙**: your weight, height, age, sex and daily life (for the maintenance estimate), or a maintenance you type; the sleep window and the sleep/awake ratio; the sheet connection; installing the app. Saving a new weight rescales the kcal per hour of every activity (the bar that pops up offers **Undo**). Past sessions keep their kcal.
 
 ### How "burnt" is computed
 - **Maintenance** is what you burn on a day without sport. Unless you type one in ⚙, it is estimated: the Mifflin–St Jeor resting rate (10 × kg + 6.25 × cm − 5 × age, + 5 for a man, − 161 for a woman) times a daily-life factor: 1.2 mostly sitting, 1.375 some walking, 1.55 on your feet much of the day, 1.725 physical work. Sport is not in the factor, since it is logged on its own. The estimate follows your weight; expect it to be within about 10 % of the truth. Until the profile is filled in, 2200 kcal is used. It is spread over the day so that an hour asleep (01:00–09:00 by default) burns 0.65× an hour awake. The day adds up to exactly the maintenance figure.
 - **Sport** kcal are the *total* burnt during the session, basal included, as given by kcal/hour tables. Only the part above your basal rate for that time is added, spread over the session. The day view shows that part as "+N net".
-- For today, burnt is shown *so far* (solid line) and projected to 04:00 (dashed line). The balance uses the burnt-so-far figure.
+- **Burnt counts from bedtime to bedtime**: a day starts with the night before it, so by 09:00 the night's burn is already there, and nothing is added after bedtime. For today, burnt is shown *so far* (solid line) and projected to bedtime (dashed line). The balance uses the burnt-so-far figure.
 
 ### Foods from a label
 For products that Open Food Facts doesn't know, two ways that cost nothing:
-- **Paste label** in the food form. Point Google Lens at the nutrition table (camera app, or the Lens button in Google Photos), choose *Text → Select all → Copy*, then paste into the box. On an iPhone, Live Text does the same. The app reads the kcal (or kJ), fat, carbs, fibre and protein per 100 g or 100 ml, and the portion size when one is printed ("par biscuit (12,5 g)"). It understands French, English, German, Italian, Spanish and Dutch labels, row by row or column by column. Fields it can't find stay empty and are named. Check them against the label, type the name, save.
-- **The Claude app with the `food-entries` skill** (no API key: it runs on your Claude plan). Send a photo of the label: Claude reads it, asks you the name and the amount, creates the food (with its portions) in the sheet and logs it. The app picks it up at its next sync.
+- **Paste label** in the food form. Point Google Lens at the nutrition table (camera app, or the Lens button in Google Photos), choose *Text → Select all → Copy*, then paste into the box. On an iPhone, Live Text does the same. The app reads the kcal (or kJ), fibre and protein per 100 g (per 100 ml is taken as per 100 g), and the portion size when one is printed ("par biscuit (12,5 g)"), which becomes the weight of one unit. It understands French, English, German, Italian, Spanish and Dutch labels, row by row or column by column. Fields it can't find stay empty and are named. Check them against the label, type the name, save.
+- **The Claude app with the `food-entries` skill** (no API key: it runs on your Claude plan). Send a photo of the label: Claude reads it, asks you the name and the amount, creates the food (with its unit weight and tags) in the sheet and logs it. The app picks it up at its next sync.
 
 ### Offline
 Everything you add is shown and kept on the phone at once, then sent to the sheet in the background. Changes made without signal wait (the top-right badge shows "N unsent") and go out when the connection is back. Edits made directly in the sheet are fetched when the app is opened, or with the badge / **Sync now**.
@@ -60,14 +62,15 @@ Edit it freely. Keep the header row, and keep datetimes as text in the form `202
 
 | Tab | Columns |
 |---|---|
-| `foods` | `id, name, unit` (g or ml; pc for a food from before portions), `kcal, protein, carbs, fat, fibre` (per 100 g or 100 ml), `default_qty, default_portion` (the usual amount: 2 + `slice`, or 150 + blank for 150 g), `pinned` (x or blank), `barcode` |
-| `portions` | `id, food_id, food` (the food's name, for reading), `portion` (piece, slice, glass…), `size` (in the food's unit: g or ml) |
+| `foods` | `id, name, unit` (`g`: values per 100 g; `unit`: values per unit, its weight unknown), `kcal, protein, fibre` (`carbs, fat` may be there too: the app ignores them), `default_qty, default_portion` (the usual amount: 2 + `unit`, or 150 + blank for 150 g), `unit_g` (what one unit weighs, for a food in g; blank if none), `pinned` (x or blank), `barcode`, `tags` (comma-separated, lowercase: `proteins, home cooked`) |
 | `activities` | `id, name, kcal_per_hour` (total, basal included), `met` (kcal per hour ÷ `weight_kg`, to 3 decimals: never shown, it lets the kcal per hour follow the weight; blank on a row from before, which gets one at the next weight change), `default_min, pinned` |
-| `food_log` | `id, datetime, food_id, food, quantity, unit` (g, ml, or a portion name: 3 + `slice`), `kcal, protein, carbs, fat, fibre` (totals for that quantity) |
-| `sport_log` | `id, start, minutes, activity_id, activity, kcal` (total) |
+| `food_log` | `id, datetime, food_id, food, quantity, unit` (`g` or `unit`: 3 + `unit`), `kcal, protein, fibre` (totals for that quantity) |
+| `sport_log` | `id, start, minutes, activity_id, activity, kcal` (total), `intensity` (`low` −15 %, `high` +15 %, blank for the average) |
 | `settings` | `key, value`: `maintenance_kcal` (a number, or `auto` for the estimate), `weight_kg`, `height_cm`, `age`, `sex` (m or f), `daily_activity` (1.2 to 1.725), `sleep_from`, `sleep_to`, `sleep_ratio` |
 
-Each log row keeps its own kcal and macros, copied when it was logged, so editing a food later never rewrites the past. Extra columns you add are left alone.
+Each log row keeps its own kcal, protein and fibre, copied when it was logged, so editing a food later never rewrites the past. Extra columns you add are left alone, and so is an old `portions` tab: the unit weight is now a column of `foods`.
+
+**Tags** are free words: whatever the foods carry becomes a choice in *Add food*, sorted A→Z. Keep about ten of them so each shows a fraction of the list; rename or merge them in the sheet (or ask Claude with the `food-entries` skill) whenever the list needs tidying.
 
 ## Project layout
 | Path | What it is |

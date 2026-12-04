@@ -11,7 +11,7 @@
  * version → Deploy. The URL and the key stay the same; the first call adds any tab or column the new version needs.
  *
  * API (every call carries the key):
- *   GET  <url>?key=K                          → { ok, tables: { foods: [...], portions, activities, food_log, sport_log, settings } }
+ *   GET  <url>?key=K                          → { ok, tables: { foods: [...], activities, food_log, sport_log, settings } }
  *   POST <url>  body {"key":K,"ops":[...]}     → { ok, applied }
  *        op = {"op":"put","table":T,"row":{...}}   insert, or update the row with the same id (only the given columns)
  *           | {"op":"del","table":T,"id":ID}      delete the row with that id (no error if absent)
@@ -24,18 +24,20 @@
 const SHEET_ID = '';
 
 const SCHEMA = {
-  foods: ['id', 'name', 'unit', 'kcal', 'protein', 'carbs', 'fat', 'fibre', 'default_qty', 'default_portion', 'pinned', 'barcode'],
-  // How much one portion of a food weighs, in the food's unit: Baguette · slice · 25.
-  portions: ['id', 'food_id', 'food', 'portion', 'size'],
+  // unit: g (values per 100 g) or unit (values per unit, weight unknown). unit_g: what one unit weighs, for a food in g.
+  // default_portion: "unit" when the usual amount (default_qty) is counted in units. tags: "proteins, home cooked".
+  foods: ['id', 'name', 'unit', 'kcal', 'protein', 'carbs', 'fat', 'fibre', 'default_qty', 'default_portion', 'unit_g', 'pinned',
+    'barcode', 'tags'],
   // met = kcal_per_hour ÷ weight_kg, kept by the app so the rates follow the weight (never shown).
   activities: ['id', 'name', 'kcal_per_hour', 'met', 'default_min', 'pinned'],
   food_log: ['id', 'datetime', 'food_id', 'food', 'quantity', 'unit', 'kcal', 'protein', 'carbs', 'fat', 'fibre'],
-  sport_log: ['id', 'start', 'minutes', 'activity_id', 'activity', 'kcal'],
+  // intensity: low (−15 %), high (+15 %) or empty for the activity's average.
+  sport_log: ['id', 'start', 'minutes', 'activity_id', 'activity', 'kcal', 'intensity'],
   settings: ['key', 'value'],
 };
 // Columns kept as plain text so Sheets never turns them into dates or numbers (barcodes keep leading zeros).
 const TEXT_COLS = ['id', 'datetime', 'start', 'food_id', 'activity_id', 'barcode', 'key', 'value', 'unit', 'name', 'food', 'activity',
-  'portion', 'default_portion'];
+  'default_portion', 'tags', 'intensity'];
 
 function idCol_(table) { return table === 'settings' ? 'key' : 'id'; }
 

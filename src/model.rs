@@ -69,34 +69,35 @@ fn obj(v: Value) -> Row {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// How a food is counted: by weight (values per 100 g), or by the unit (values per unit, its weight unknown).
+/// There is no volume: a liquid is weighed too (a label "per 100 ml" is read as per 100 g).
 pub enum Unit {
     #[default]
     G,
-    Ml,
     Pc,
 }
+
+/// The one name for a counted amount: a croissant, a slice, a bar, an egg is 1 unit.
+pub const UNIT: &str = "unit";
 
 impl Unit {
     pub fn parse(s: &str) -> Unit {
         match s.trim().to_ascii_lowercase().as_str() {
-            "ml" | "l" | "cl" => Unit::Ml,
-            "pc" | "pcs" | "piece" | "pieces" | "unit" | "u" | "portion" | "serving" => Unit::Pc,
+            "pc" | "pcs" | "piece" | "pieces" | "unit" | "units" | "u" | "portion" | "serving" => Unit::Pc,
             _ => Unit::G,
         }
     }
     pub fn code(self) -> &'static str {
         match self {
             Unit::G => "g",
-            Unit::Ml => "ml",
-            Unit::Pc => "pc",
+            Unit::Pc => UNIT,
         }
     }
     /// What the nutrition values of a food refer to.
     pub fn basis(self) -> &'static str {
         match self {
             Unit::G => "100 g",
-            Unit::Ml => "100 ml",
-            Unit::Pc => "piece",
+            Unit::Pc => UNIT,
         }
     }
     /// Multiplier from the per-basis values to `qty` of this unit.
@@ -107,11 +108,7 @@ impl Unit {
         }
     }
     pub fn qty_label(self, qty: f64) -> String {
-        let q = fmt_qty(qty);
-        match self {
-            Unit::Pc => format!("×{q}"),
-            u => format!("{q} {}", u.code()),
-        }
+        measure_label(qty, self.code())
     }
 }
 
@@ -124,31 +121,31 @@ pub fn fmt_qty(q: f64) -> String {
     }
 }
 
-/// Energy and macronutrients. Grams except kcal.
+/// What the app follows of a food: energy, protein and fibre (grams). The sheet may also have carbs and
+/// fat columns: the app neither shows, asks for nor writes them.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Nutr {
     pub kcal: f64,
     pub protein: f64,
-    pub carbs: f64,
-    pub fat: f64,
     pub fibre: f64,
 }
 
-pub const NUTR_KEYS: [&str; 5] = ["kcal", "protein", "carbs", "fat", "fibre"];
+pub const NUTR_KEYS: [&str; 3] = ["kcal", "protein", "fibre"];
+
+/// Columns of `foods` and `food_log` the app leaves alone: dropped when the sheet is read.
+pub const UNUSED_COLS: [&str; 2] = ["carbs", "fat"];
 
 impl Nutr {
     pub fn scale(self, f: f64) -> Nutr {
-        Nutr { kcal: self.kcal * f, protein: self.protein * f, carbs: self.carbs * f, fat: self.fat * f, fibre: self.fibre * f }
+        Nutr { kcal: self.kcal * f, protein: self.protein * f, fibre: self.fibre * f }
     }
     pub fn get(&self, i: usize) -> f64 {
-        [self.kcal, self.protein, self.carbs, self.fat, self.fibre][i]
+        [self.kcal, self.protein, self.fibre][i]
     }
     pub fn set(&mut self, i: usize, v: f64) {
         match i {
             0 => self.kcal = v,
             1 => self.protein = v,
-            2 => self.carbs = v,
-            3 => self.fat = v,
             _ => self.fibre = v,
         }
     }
@@ -169,13 +166,7 @@ impl Nutr {
 impl Add for Nutr {
     type Output = Nutr;
     fn add(self, o: Nutr) -> Nutr {
-        Nutr {
-            kcal: self.kcal + o.kcal,
-            protein: self.protein + o.protein,
-            carbs: self.carbs + o.carbs,
-            fat: self.fat + o.fat,
-            fibre: self.fibre + o.fibre,
-        }
+        Nutr { kcal: self.kcal + o.kcal, protein: self.protein + o.protein, fibre: self.fibre + o.fibre }
     }
 }
 
@@ -185,63 +176,74 @@ impl AddAssign for Nutr {
     }
 }
 
-/// A food of the dictionary. `per` is per 100 g / 100 ml, or per piece.
+/// A food of the dictionary. `per` is per 100 g, or per unit.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Food {
     pub id: String,
     pub name: String,
-    /// What `per` is for: 100 g, 100 ml, or one piece (when the weight is unknown).
+    /// What `per` is for: 100 g, or one unit (when its weight is unknown).
     pub unit: Unit,
     pub per: Nutr,
-    /// The usual quantity, counted in `default_portion` (or in `unit` when that is empty).
+    /// For a food counted by weight: what one unit weighs (a croissant, a slice), 0 when it has none.
+    pub unit_g: f64,
+    /// The usual quantity, in units when `default_units` (and the food has units), else in grams.
     pub default_qty: f64,
-    pub default_portion: String,
+    pub default_units: bool,
     pub pinned: bool,
     pub barcode: String,
-    /// Named amounts of this food ("slice" = 25 g), from the portions tab.
-    pub portions: Vec<Portion>,
+    /// What kind of food it is, to browse the Add window by: "proteins", "pastries", "home cooked"…
+    /// Free words, lowercase, several allowed; the set is whatever the foods carry (see `Data::food_tags`).
+    pub tags: Vec<String>,
 }
 
-/// A named amount of a food: "baguette" = 250 g, "slice" = 25 g. `size` is in the food's unit (g or ml).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Portion {
-    pub id: String,
-    pub food_id: String,
-    /// The food's name, for people reading the sheet; also finds the food when `food_id` is blank.
-    pub food: String,
-    pub name: String,
-    pub size: f64,
-}
-
-impl Portion {
-    pub fn from_row(r: &Row) -> Option<Portion> {
-        let p = Portion { id: text(r, "id"), food_id: text(r, "food_id"), food: text(r, "food"), name: text(r, "portion"), size: num(r, "size") };
-        (!p.id.is_empty() && !p.name.is_empty() && p.size > 0.0 && !(p.food_id.is_empty() && p.food.is_empty())).then_some(p)
+/// Tags as written in the sheet ("Proteins, home cooked"): trimmed, lowercase, without repeats.
+pub fn parse_tags(s: &str) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for t in s.split([',', ';']) {
+        let t = t.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+        if !t.is_empty() && !v.contains(&t) {
+            v.push(t);
+        }
     }
-    pub fn to_row(&self) -> Row {
-        obj(json!({ "id": self.id, "food_id": self.food_id, "food": self.food, "portion": self.name, "size": r2(self.size) }))
-    }
+    v
 }
 
-/// How a quantity is counted in the log: "g", "ml", "pc" (a piece of a food without weight), or a portion name.
+/// A tag as shown: "home cooked" → "Home cooked".
+pub fn tag_label(t: &str) -> String {
+    let mut c = t.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// The tags field with `tag` added, or taken out when it was there.
+pub fn toggle_tag(list: &str, tag: &str) -> String {
+    let mut v = parse_tags(list);
+    let tag = tag.trim().to_lowercase();
+    match v.iter().position(|t| *t == tag) {
+        Some(i) => {
+            v.remove(i);
+        }
+        None if !tag.is_empty() => v.push(tag),
+        None => {}
+    }
+    v.join(", ")
+}
+
+/// How a quantity is counted in the log: "g", or "unit" for anything counted (older rows say "pc",
+/// "piece", "slice"…). Millilitres count as grams.
 pub fn norm_measure(s: &str) -> String {
-    let t = s.trim();
-    match t.to_ascii_lowercase().as_str() {
-        "" | "g" | "gram" | "grams" | "gr" => "g".into(),
-        "ml" | "millilitre" | "millilitres" | "milliliter" | "milliliters" => "ml".into(),
-        // Not "piece": that is a portion name ("Baguette · piece · 250 g").
-        "pc" | "pcs" => "pc".into(),
-        _ => t.to_string(),
+    match s.trim().to_lowercase().as_str() {
+        "" | "g" | "gram" | "grams" | "gr" | "ml" | "millilitre" | "millilitres" | "milliliter" | "milliliters" => "g".into(),
+        _ => UNIT.into(),
     }
 }
 
-/// "250 g", "×1" (a piece), or "2× slice".
+/// "250 g", or "×2" for units.
 pub fn measure_label(qty: f64, measure: &str) -> String {
     let q = fmt_qty(qty);
-    match measure {
-        "g" | "ml" => format!("{q} {measure}"),
-        "pc" => format!("×{q}"),
-        m => format!("{q}× {m}"),
+    if norm_measure(measure) == "g" {
+        format!("{q} g")
+    } else {
+        format!("×{q}")
     }
 }
 
@@ -253,61 +255,58 @@ impl Food {
             return None;
         }
         let unit = Unit::parse(&text(r, "unit"));
+        let unit_g = if unit == Unit::G { num(r, "unit_g").max(0.0) } else { 0.0 };
         let dq = num(r, "default_qty");
-        let default_portion = text(r, "default_portion");
+        // `default_portion` says "unit" when the usual amount is counted (older rows name a portion).
+        let default_units = unit == Unit::Pc || (unit_g > 0.0 && !text(r, "default_portion").is_empty());
         Some(Food {
             id,
             name,
             unit,
             per: Nutr::read(r),
-            default_qty: if dq > 0.0 { dq } else if unit == Unit::Pc || !default_portion.is_empty() { 1.0 } else { 100.0 },
-            default_portion,
+            unit_g,
+            default_qty: if dq > 0.0 { dq } else if default_units { 1.0 } else { 100.0 },
+            default_units,
             pinned: flag(r, "pinned"),
             barcode: text(r, "barcode"),
-            portions: Vec::new(),
+            tags: parse_tags(&text(r, "tags")),
         })
     }
     pub fn to_row(&self) -> Row {
         let mut r = obj(json!({
             "id": self.id, "name": self.name, "unit": self.unit.code(), "default_qty": r2(self.default_qty),
-            "default_portion": self.default_portion, "pinned": pin(self.pinned), "barcode": self.barcode,
+            "default_portion": if self.default_units && self.unit == Unit::G { UNIT } else { "" },
+            "unit_g": if self.unit == Unit::G && self.unit_g > 0.0 { json!(r2(self.unit_g)) } else { json!("") },
+            "pinned": pin(self.pinned), "barcode": self.barcode, "tags": self.tags.join(", "),
         }));
         self.per.write(&mut r);
         r
     }
-    /// How much of `unit` one `measure` is: 1 for the unit itself, a portion's size, or None.
+    /// How much of the food's basis one `measure` is: 1 g of a food in grams, the weight of a unit, 1 unit
+    /// of a food per unit; None when it cannot be counted that way.
     pub fn size_of(&self, measure: &str) -> Option<f64> {
-        let m = norm_measure(measure);
-        if m == self.unit.code() {
-            return Some(1.0);
+        match (self.unit, norm_measure(measure).as_str()) {
+            (Unit::G, "g") | (Unit::Pc, UNIT) => Some(1.0),
+            (Unit::G, _) if self.unit_g > 0.0 => Some(self.unit_g),
+            _ => None,
         }
-        if self.unit == Unit::Pc {
-            return None;
-        }
-        self.portions.iter().find(|p| p.name.eq_ignore_ascii_case(&m)).map(|p| p.size)
     }
-    /// The ways to count this food: its unit, then its portions.
+    /// The ways to count this food: grams, units, or both.
     pub fn measures(&self) -> Vec<String> {
-        let mut v = vec![self.unit.code().to_string()];
-        if self.unit != Unit::Pc {
-            v.extend(self.portions.iter().map(|p| p.name.clone()));
-        }
-        v
-    }
-    /// The usual way to count it: its default portion when that still exists, else its unit.
-    pub fn default_measure(&self) -> String {
-        match self.portions.iter().find(|p| self.unit != Unit::Pc && p.name.eq_ignore_ascii_case(&self.default_portion)) {
-            Some(p) => p.name.clone(),
-            None => self.unit.code().to_string(),
+        match self.unit {
+            Unit::Pc => vec![UNIT.into()],
+            Unit::G if self.unit_g > 0.0 => vec!["g".into(), UNIT.into()],
+            Unit::G => vec!["g".into()],
         }
     }
-    /// The usual quantity in the usual measure (a quantity meant for a portion that is gone falls back to 100 g).
+    /// The usual quantity and how it is counted (a usual count in units of a food that lost its unit weight
+    /// falls back to 100 g).
     pub fn default_amount(&self) -> (f64, String) {
-        let m = self.default_measure();
-        if m == self.unit.code() && !self.default_portion.is_empty() && self.unit != Unit::Pc {
-            return (100.0, m);
+        match self.size_of(UNIT) {
+            Some(_) if self.default_units => (self.default_qty, UNIT.into()),
+            None if self.default_units => (100.0, "g".into()),
+            _ => (self.default_qty, "g".into()),
         }
-        (self.default_qty, m)
     }
     pub fn nutr_for(&self, qty: f64, measure: &str) -> Nutr {
         let amount = qty * self.size_of(measure).unwrap_or(1.0);
@@ -378,7 +377,7 @@ pub struct FoodEntry {
     pub food_id: String,
     pub food: String,
     pub qty: f64,
-    /// "g", "ml", "pc", or the name of one of the food's portions.
+    /// "g" or "unit".
     pub unit: String,
     pub n: Nutr,
 }
@@ -413,7 +412,49 @@ impl FoodEntry {
     }
 }
 
-/// A session of sport. `kcal` is the total burnt during it, basal included.
+/// How a session felt next to the activity's average: its kcal are 15 % lower or higher.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Intensity {
+    Low,
+    #[default]
+    Normal,
+    High,
+}
+
+impl Intensity {
+    pub const ALL: [Intensity; 3] = [Intensity::Low, Intensity::Normal, Intensity::High];
+    pub fn factor(self) -> f64 {
+        match self {
+            Intensity::Low => 0.85,
+            Intensity::Normal => 1.0,
+            Intensity::High => 1.15,
+        }
+    }
+    /// As kept in `sport_log.intensity`: "low", "high", or empty.
+    pub fn code(self) -> &'static str {
+        match self {
+            Intensity::Low => "low",
+            Intensity::Normal => "",
+            Intensity::High => "high",
+        }
+    }
+    pub fn parse(s: &str) -> Intensity {
+        match s.trim().to_lowercase().as_str() {
+            "low" => Intensity::Low,
+            "high" => Intensity::High,
+            _ => Intensity::Normal,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Intensity::Low => "Low −15 %",
+            Intensity::Normal => "Normal",
+            Intensity::High => "Extra +15 %",
+        }
+    }
+}
+
+/// A session of sport. `kcal` is the total burnt during it, basal included, `intensity` already applied.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SportEntry {
     pub id: String,
@@ -422,6 +463,7 @@ pub struct SportEntry {
     pub activity_id: String,
     pub activity: String,
     pub kcal: f64,
+    pub intensity: Intensity,
 }
 
 impl SportEntry {
@@ -438,12 +480,14 @@ impl SportEntry {
             activity_id: text(r, "activity_id"),
             activity: text(r, "activity"),
             kcal: num(r, "kcal"),
+            intensity: Intensity::parse(&text(r, "intensity")),
         })
     }
     pub fn to_row(&self) -> Row {
         obj(json!({
             "id": self.id, "start": time::fmt_dt(self.start), "minutes": r2(self.minutes),
             "activity_id": self.activity_id, "activity": self.activity, "kcal": r2(self.kcal),
+            "intensity": self.intensity.code(),
         }))
     }
     pub fn end(&self) -> Min {
@@ -581,10 +625,9 @@ pub struct Tables {
     pub food_log: Vec<Row>,
     pub sport_log: Vec<Row>,
     pub settings: Vec<Row>,
-    pub portions: Vec<Row>,
 }
 
-pub const TABLES: [&str; 6] = ["foods", "activities", "food_log", "sport_log", "settings", "portions"];
+pub const TABLES: [&str; 5] = ["foods", "activities", "food_log", "sport_log", "settings"];
 
 /// The column that identifies a row of a table.
 pub fn id_col(table: &str) -> &'static str {
@@ -604,19 +647,28 @@ fn rows_of(v: Option<&Value>) -> Vec<Row> {
 
 impl Tables {
     pub fn from_json(v: &Value) -> Tables {
+        let lean = |rows: Vec<Row>| -> Vec<Row> {
+            rows.into_iter()
+                .map(|mut r| {
+                    for c in UNUSED_COLS {
+                        r.remove(c);
+                    }
+                    r
+                })
+                .collect()
+        };
         Tables {
-            foods: rows_of(v.get("foods")),
+            foods: lean(rows_of(v.get("foods"))),
             activities: rows_of(v.get("activities")),
-            food_log: rows_of(v.get("food_log")),
+            food_log: lean(rows_of(v.get("food_log"))),
             sport_log: rows_of(v.get("sport_log")),
             settings: rows_of(v.get("settings")),
-            portions: rows_of(v.get("portions")),
         }
     }
     pub fn to_json(&self) -> Value {
         json!({
             "foods": self.foods, "activities": self.activities, "food_log": self.food_log,
-            "sport_log": self.sport_log, "settings": self.settings, "portions": self.portions,
+            "sport_log": self.sport_log, "settings": self.settings,
         })
     }
     pub fn table_mut(&mut self, t: &str) -> Option<&mut Vec<Row>> {
@@ -626,7 +678,6 @@ impl Tables {
             "food_log" => &mut self.food_log,
             "sport_log" => &mut self.sport_log,
             "settings" => &mut self.settings,
-            "portions" => &mut self.portions,
             _ => return None,
         })
     }
@@ -701,18 +752,6 @@ impl Data {
             sport_log: t.sport_log.iter().filter_map(SportEntry::from_row).collect(),
             settings: Settings::from_rows(&t.settings),
         };
-        // Each portion goes to its food, found by id, or by name for rows typed into the sheet by hand.
-        for p in t.portions.iter().filter_map(Portion::from_row) {
-            let food = match d.foods.iter().position(|f| !p.food_id.is_empty() && f.id == p.food_id) {
-                Some(i) => Some(i),
-                None if p.food_id.is_empty() => d.foods.iter().position(|f| f.name.eq_ignore_ascii_case(p.food.trim())),
-                None => None,
-            };
-            if let Some(i) = food {
-                let id = d.foods[i].id.clone();
-                d.foods[i].portions.push(Portion { food_id: id, ..p });
-            }
-        }
         d.foods.sort_by_key(|f| f.name.to_lowercase());
         d.activities.sort_by_key(|a| a.name.to_lowercase());
         d.food_log.sort_by_key(|e| e.at);
@@ -721,6 +760,14 @@ impl Data {
     }
     pub fn food(&self, id: &str) -> Option<&Food> {
         self.foods.iter().find(|f| f.id == id)
+    }
+    /// Every tag the foods carry, A→Z, with how many foods carry it.
+    pub fn food_tags(&self) -> Vec<(String, usize)> {
+        let mut m: std::collections::BTreeMap<&str, usize> = Default::default();
+        for t in self.foods.iter().flat_map(|f| f.tags.iter()) {
+            *m.entry(t.as_str()).or_default() += 1;
+        }
+        m.into_iter().map(|(t, n)| (t.to_string(), n)).collect()
     }
     pub fn activity(&self, id: &str) -> Option<&Activity> {
         self.activities.iter().find(|a| a.id == id)
@@ -782,14 +829,36 @@ mod tests {
         })))
         .unwrap();
         assert_eq!(f.per.kcal, 130.0);
-        assert_eq!(f.per.carbs, 28.2);
+        assert_eq!(f.per.protein, 2.7);
+        assert!(!f.to_row().contains_key("carbs") && !f.to_row().contains_key("fat"), "carbs and fat are never written");
+        let t = Tables::from_json(&json!({"foods": [{"id": "a", "name": "Rice", "kcal": 130, "carbs": 28, "fat": 0.3}]}));
+        assert!(!t.foods[0].contains_key("carbs") && !t.foods[0].contains_key("fat"), "nor kept");
         assert!(f.pinned);
         assert_eq!(f.nutr_for(250.0, "g").kcal, 325.0);
         let egg = Food::from_row(&row(json!({"id":"e","name":"Egg","unit":"pc","kcal":75}))).unwrap();
         assert_eq!(egg.default_qty, 1.0);
         assert_eq!(egg.nutr_for(2.0, "pc").kcal, 150.0);
-        assert_eq!(egg.measures(), vec!["pc"]);
+        assert_eq!(egg.measures(), vec!["unit"]);
         assert!(Food::from_row(&row(json!({"id":"","name":"x"}))).is_none());
+    }
+
+    #[test]
+    fn tags() {
+        assert_eq!(parse_tags(" Proteins,home  cooked;; proteins ,"), vec!["proteins", "home cooked"]);
+        assert_eq!(tag_label("home cooked"), "Home cooked");
+        assert_eq!(toggle_tag("proteins, snacks", "Snacks"), "proteins");
+        assert_eq!(toggle_tag("proteins", "home cooked"), "proteins, home cooked");
+        assert_eq!(toggle_tag("", ""), "");
+        let f = Food::from_row(&row(json!({"id":"a","name":"Tofu","kcal":144,"tags":"Proteins, home cooked"}))).unwrap();
+        assert_eq!(f.tags, vec!["proteins", "home cooked"]);
+        assert_eq!(text(&f.to_row(), "tags"), "proteins, home cooked");
+        let t = Tables::from_json(&json!({"foods": [
+            {"id": "a", "name": "Tofu", "tags": "proteins, home cooked"},
+            {"id": "b", "name": "Egg", "tags": "proteins"},
+            {"id": "c", "name": "Jam"},
+        ]}));
+        let d = Data::from_tables(&t);
+        assert_eq!(d.food_tags(), vec![("home cooked".to_string(), 1), ("proteins".to_string(), 2)]);
     }
 
     #[test]
@@ -801,39 +870,39 @@ mod tests {
             food: "Rice".into(),
             qty: 250.0,
             unit: "g".into(),
-            n: Nutr { kcal: 325.0, protein: 6.75, carbs: 70.5, fat: 0.0, fibre: 1.0 },
+            n: Nutr { kcal: 325.0, protein: 6.75, fibre: 1.0 },
         };
         assert_eq!(FoodEntry::from_row(&e.to_row()).unwrap(), e);
         assert_eq!(text(&e.to_row(), "datetime"), "2026-12-01T08:00:00");
     }
 
     #[test]
-    fn portions() {
+    fn units() {
         let mut t = Tables::default();
-        t.foods.push(row(json!({"id":"b","name":"Baguette","unit":"g","kcal":274,"protein":9,"default_qty":1,"default_portion":"baguette"})));
-        t.portions.push(row(json!({"id":"p1","food_id":"b","food":"Baguette","portion":"baguette","size":250})));
-        t.portions.push(row(json!({"id":"p2","food_id":"","food":"baguette","portion":"Slice","size":"25"})));
-        t.portions.push(row(json!({"id":"p3","food_id":"zz","food":"Gone","portion":"x","size":10})));
+        t.foods.push(row(json!({"id":"b","name":"Croissant","unit":"g","kcal":420,"protein":8,"default_qty":2,"default_portion":"croissant","unit_g":55})));
+        t.foods.push(row(json!({"id":"e","name":"Egg","unit":"pc","kcal":72,"default_qty":2})));
+        t.foods.push(row(json!({"id":"m","name":"Milk","unit":"ml","kcal":46,"default_qty":200})));
+        t.foods.push(row(json!({"id":"x","name":"Jam","unit":"g","kcal":250,"default_portion":"spoon"})));
         let d = Data::from_tables(&t);
         let b = d.food("b").unwrap();
-        assert_eq!(b.measures(), vec!["g", "baguette", "Slice"]);
-        assert_eq!(b.default_amount(), (1.0, "baguette".to_string()));
-        assert_eq!(b.nutr_for(1.0, "baguette").kcal, 685.0);
-        assert_eq!(b.nutr_for(2.0, "slice").kcal, 137.0);
-        assert_eq!(b.nutr_for(100.0, "g").kcal, 274.0);
-        assert_eq!(b.size_of("ml"), None);
-        assert_eq!(measure_label(2.0, "Slice"), "2× Slice");
+        assert_eq!(b.measures(), vec!["g", "unit"]);
+        assert_eq!(b.default_amount(), (2.0, "unit".to_string()));
+        assert!((b.nutr_for(1.0, "unit").kcal - 231.0).abs() < 1e-9);
+        assert_eq!(b.nutr_for(100.0, "g").kcal, 420.0);
+        assert_eq!(text(&b.to_row(), "default_portion"), "unit");
+        let e = d.food("e").unwrap();
+        assert_eq!((e.unit.code(), e.measures(), e.default_amount()), ("unit", vec!["unit".to_string()], (2.0, "unit".to_string())));
+        assert_eq!(e.size_of("g"), None);
+        assert_eq!(d.food("m").unwrap().unit, Unit::G, "millilitres are grams");
+        // A usual count in units without a unit weight falls back to 100 g.
+        assert_eq!(d.food("x").unwrap().default_amount(), (100.0, "g".to_string()));
+        assert_eq!(measure_label(2.0, "unit"), "×2");
         assert_eq!(measure_label(250.0, "g"), "250 g");
-        // A usual portion that no longer exists falls back to 100 g.
-        let mut nb = b.clone();
-        nb.portions.clear();
-        assert_eq!(nb.default_amount(), (100.0, "g".to_string()));
-        // Old log rows with "pc"/"g" units, and portion names, read back.
-        let e = FoodEntry::from_row(&row(json!({"id":"1","datetime":"2026-12-01T08:00:00","food":"B","qty":2,"unit":"Slice","kcal":137}))).unwrap();
-        assert_eq!(e.unit, "Slice");
-        let e = FoodEntry::from_row(&row(json!({"id":"1","datetime":"2026-12-01T08:00:00","food":"B","qty":2,"unit":"PC","kcal":1}))).unwrap();
-        assert_eq!(e.unit, "pc");
-        assert_eq!(norm_measure(" piece "), "piece");
+        // Older log rows: "pc", portion names and millilitres read back as units and grams.
+        for (u, m) in [("Slice", "unit"), ("PC", "unit"), ("piece", "unit"), ("ml", "g"), ("", "g")] {
+            let e = FoodEntry::from_row(&row(json!({"id":"1","datetime":"2026-12-01T08:00:00","food":"B","quantity":2,"unit":u,"kcal":1}))).unwrap();
+            assert_eq!(e.unit, m, "{u}");
+        }
     }
 
     #[test]

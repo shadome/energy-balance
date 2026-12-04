@@ -63,24 +63,24 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Code.
 
 ctx.setup();
 ctx.setup(); // safe twice
-assert.deepStrictEqual(sheets.map((s) => s.name).sort(), ['Sheet1', 'activities', 'food_log', 'foods', 'portions', 'settings', 'sport_log']);
+assert.deepStrictEqual(sheets.map((s) => s.name).sort(), ['Sheet1', 'activities', 'food_log', 'foods', 'settings', 'sport_log']);
 assert.deepStrictEqual(ss.getSheetByName('activities').data, [['id', 'name', 'kcal_per_hour', 'met', 'default_min', 'pinned']]);
 assert.ok(props.API_KEY && logs.some((l) => l.includes(props.API_KEY)));
 const K = props.API_KEY;
 {
   // Nothing is seeded: every list starts empty.
   const t = ctx.doGet({ parameter: { key: K } }).tables;
-  assert.deepStrictEqual(Object.keys(t).map((k) => [k, t[k].length]), [['foods', 0], ['portions', 0], ['activities', 0], ['food_log', 0], ['sport_log', 0], ['settings', 0]]);
+  assert.deepStrictEqual(Object.keys(t).map((k) => [k, t[k].length]), [['foods', 0], ['activities', 0], ['food_log', 0], ['sport_log', 0], ['settings', 0]]);
 }
 {
-  // A newer version pasted over an older one (no portions tab, no met column): its first call adds them, no setup.
-  sheets.splice(sheets.indexOf(ss.getSheetByName('portions')), 1);
+  // A newer version pasted over an older one (no sport_log tab, no met column): its first call adds them, no setup.
+  sheets.splice(sheets.indexOf(ss.getSheetByName('sport_log')), 1);
   const ash = ss.getSheetByName('activities'), mi = ash.data[0].indexOf('met');
   ash.data = ash.data.map((row) => row.filter((_, j) => j !== mi));
   props.SCHEMA = 'an older version';
   const t = ctx.doGet({ parameter: { key: K } }).tables;
-  assert.deepStrictEqual(t.portions, []);
-  assert.ok(ss.getSheetByName('portions') && ash.data[0].includes('met'));
+  assert.deepStrictEqual(t.sport_log, []);
+  assert.ok(ss.getSheetByName('sport_log').data[0].includes('intensity') && ash.data[0].includes('met'));
   assert.strictEqual(props.SCHEMA, JSON.stringify(vm.runInContext('SCHEMA', ctx)));
 }
 
@@ -114,13 +114,14 @@ assert.strictEqual(r.tables.settings.find((s) => s.key === 'maintenance_kcal').v
 assert.strictEqual(r.tables.settings.find((s) => s.key === 'sleep_from').value, '01:00', 'times stay text');
 assert.strictEqual(r.tables.settings.length, 2);
 assert.strictEqual(post([{ op: 'put', table: 'nope', row: { id: 'x' } }]).ok, false);
-r = post([{ op: 'put', table: 'portions', row: { id: 'p1', food_id: 'f1', food: 'Skyr', portion: '1', size: 150 } }]);
-assert.strictEqual(ctx.doGet({ parameter: { key: K } }).tables.portions[0].portion, '1', 'portion names stay text');
+assert.strictEqual(post([{ op: 'put', table: 'portions', row: { id: 'p1' } }]).ok, false, 'portions are gone: units are a foods column');
+r = post([{ op: 'put', table: 'foods', row: { id: 'f1', unit_g: 125, default_portion: 'unit', tags: '1, 2' } }]);
+assert.strictEqual(ctx.doGet({ parameter: { key: K } }).tables.foods[0].tags, '1, 2', 'tags stay text');
 // The same on a write: a put into a tab the sheet still lacks goes through.
-sheets.splice(sheets.indexOf(ss.getSheetByName('portions')), 1);
+sheets.splice(sheets.indexOf(ss.getSheetByName('sport_log')), 1);
 props.SCHEMA = 'an older version';
-assert.deepStrictEqual(post([{ op: 'put', table: 'portions', row: { id: 'p2', food_id: 'f1', food: 'Skyr', portion: 'pot', size: 150 } }]), { ok: true, applied: 1 });
-assert.strictEqual(ctx.doGet({ parameter: { key: K } }).tables.portions[0].size, 150);
+assert.deepStrictEqual(post([{ op: 'put', table: 'sport_log', row: { id: 's1', start: '2026-12-03T18:00:00', minutes: 60, activity: 'Run', kcal: 700, intensity: 'high' } }]), { ok: true, applied: 1 });
+assert.strictEqual(ctx.doGet({ parameter: { key: K } }).tables.sport_log[0].intensity, 'high');
 {
   // Tabs turned into Sheets tables (typed columns): the new version's first call, reads and writes all go through.
   const fsh = ss.getSheetByName('foods'), ash = ss.getSheetByName('activities');

@@ -5,7 +5,7 @@ use crate::chart;
 use crate::energy;
 use crate::html::*;
 use crate::model::*;
-use crate::state::{Dlg, Install, State, Tab};
+use crate::state::{Dlg, Install, State, Tab, FAVOURITES, UNTAGGED};
 use crate::time::{self, DAY};
 use std::fmt::Write;
 
@@ -16,7 +16,13 @@ macro_rules! w {
 pub fn app(st: &State) -> String {
     let mut o = String::new();
     o.push_str(&header(st));
-    o.push_str(r#"<main class="main">"#);
+    // Day, Foods and Sport fit the screen and scroll inside their lists; Month and Settings scroll as a whole.
+    let cls = match st.tab {
+        Tab::Day => "main fit day",
+        Tab::Month | Tab::Foods | Tab::Sport => "main fit",
+        Tab::Settings => "main",
+    };
+    w!(o, r#"<main class="{cls}">"#);
     o.push_str(&match st.tab {
         Tab::Day => day_view(st),
         Tab::Month => month_view(st),
@@ -60,14 +66,7 @@ fn header(st: &State) -> String {
 }
 
 pub fn nutr_line(n: &Nutr) -> String {
-    format!(
-        "<b>{}</b> kcal · P <b>{}</b> · C <b>{}</b> · F <b>{}</b> · Fibre <b>{}</b>",
-        kc(n.kcal),
-        gr(n.protein),
-        gr(n.carbs),
-        gr(n.fat),
-        gr(n.fibre)
-    )
+    format!("<b>{}</b> kcal · Protein <b>{}</b> g · Fibre <b>{}</b> g", kc(n.kcal), gr(n.protein), gr(n.fibre))
 }
 
 fn minutes(m: f64) -> String {
@@ -105,7 +104,8 @@ fn day_view(st: &State) -> String {
     w!(o, r#"<div class="stats"><div class="st"><span>Eaten</span><b>{}</b></div>"#, kc(sum.eaten.kcal));
     match sum.burnt_now {
         Some(_) => {
-            w!(o, r#"<div class="st"><span>Burnt so far</span><b>{}</b><i>/ {} by 04:00</i></div>"#, kc(burnt_main), kc(sum.burnt));
+            let bed = energy::burn_window(&d.settings, day).1;
+            w!(o, r#"<div class="st"><span>Burnt so far</span><b>{}</b><i>/ {} by {}</i></div>"#, kc(burnt_main), kc(sum.burnt), time::fmt_hm(bed));
         }
         None => {
             w!(o, r#"<div class="st"><span>Burnt</span><b>{}</b></div>"#, kc(burnt_main));
@@ -119,10 +119,8 @@ fn day_view(st: &State) -> String {
     );
     w!(
         o,
-        r#"<div class="macros">P <b>{}</b> · C <b>{}</b> · F <b>{}</b> · Fibre <b>{}</b> g<span class="grow"></span>Sport <b>{}</b></div>"#,
+        r#"<div class="macros">Protein <b>{}</b> g · Fibre <b>{}</b> g<span class="grow"></span>Sport <b>{}</b></div>"#,
         gr(sum.eaten.protein),
-        gr(sum.eaten.carbs),
-        gr(sum.eaten.fat),
         gr(sum.eaten.fibre),
         if sum.sport_min > 0.0 { minutes(sum.sport_min) } else { "–".into() }
     );
@@ -133,100 +131,148 @@ fn day_view(st: &State) -> String {
         if day == today { format!("now {}", time::fmt_hm(st.now)) } else { String::new() },
         chart::day_chart(d, day, st.now)
     );
-    // Food.
+    // Food and sport: what is logged, and a field that opens the Add window.
+    let entries: Vec<&FoodEntry> = d.food_entries(day).collect();
     w!(
         o,
-        r#"<section class="grp"><div class="ghead"><span>Food</span><span class="acts"><button type="button" class="mini" data-a="scan-log">{ICON_SCAN}Scan</button><button type="button" class="mini" data-a="new-food-log">{ICON_PLUS}New</button></span></div><label class="search">{ICON_SEARCH}<input id="food-q" data-i="food-q" type="search" placeholder="Search foods" autocomplete="off" value="{}"></label><div class="chips" id="fchips">{}</div>"#,
-        esc(&st.food_q),
-        food_chips(st)
+        r#"<section class="grp pane pf"><div class="ghead"><span>Food</span><span>{}</span></div><button type="button" class="add" data-a="add-food">{ICON_SEARCH}<span>Add food</span>{ICON_PLUS}</button>"#,
+        if entries.is_empty() { String::new() } else { format!("{} · P·Fibre g", entries.len()) }
     );
-    let entries: Vec<&FoodEntry> = d.food_entries(day).collect();
+    o.push_str(r#"<div class="scroll log">"#);
     if entries.is_empty() {
-        o.push_str(r#"<p class="empty">Nothing logged. Tap a food above.</p>"#);
-    } else {
-        o.push_str(r#"<div class="log"><div class="lh"><span>Time</span><span>Food</span><span></span><span>kcal</span><span>P·C·F</span></div>"#);
-        for e in entries {
-            w!(
-                o,
-                r#"<button type="button" class="lr" data-a="entry" data-id="{}"><span class="t">{}</span><span class="n">{}</span><span class="q">{}</span><span class="k">{}</span><span class="m">{}·{}·{}</span></button>"#,
-                esc(&e.id),
-                time::fmt_hm(e.at),
-                esc(&e.food),
-                if e.is_one_off() && e.unit == "pc" && e.qty == 1.0 { String::new() } else { measure_label(e.qty, &e.unit) },
-                kc(e.n.kcal),
-                gr(e.n.protein),
-                gr(e.n.carbs),
-                gr(e.n.fat)
-            );
-        }
-        o.push_str("</div>");
+        o.push_str(r#"<p class="empty">Nothing logged.</p>"#);
     }
-    o.push_str("</section>");
-    // Sport.
-    o.push_str(r#"<section class="grp"><div class="ghead"><span>Sport</span><span class="acts">"#);
-    w!(o, r#"<button type="button" class="mini" data-a="new-act-log">{ICON_PLUS}New</button></span></div><div class="chips">"#);
-    let quick = st.quick_activities();
-    if quick.is_empty() {
-        o.push_str(r#"<span class="hint">Add activities in the Sport tab.</span>"#);
-    }
-    for a in quick {
+    for e in entries {
         w!(
             o,
-            r#"<button type="button" class="chip" data-a="qs" data-id="{}">{}<small>{}</small></button>"#,
-            esc(&a.id),
-            esc(&a.name),
-            minutes(a.default_min)
+            r#"<button type="button" class="lr" data-a="entry" data-id="{}"><span class="t">{}</span><span class="n">{}</span><span class="q">{}</span><span class="k">{}</span><span class="m">{}·{}</span></button>"#,
+            esc(&e.id),
+            time::fmt_hm(e.at),
+            esc(&e.food),
+            if e.is_one_off() && e.unit == UNIT && e.qty == 1.0 { String::new() } else { measure_label(e.qty, &e.unit) },
+            kc(e.n.kcal),
+            gr(e.n.protein),
+            gr(e.n.fibre)
         );
     }
-    o.push_str("</div>");
+    o.push_str("</div></section>");
     let sports: Vec<&SportEntry> = d.sport_entries(day).collect();
-    if !sports.is_empty() {
-        o.push_str(r#"<div class="log sl">"#);
-        for e in sports {
-            let extra = energy::sport_extra(&d.settings, e);
-            w!(
-                o,
-                r#"<button type="button" class="lr" data-a="sport" data-id="{}"><span class="t">{}</span><span class="n">{}</span><span class="q">{}</span><span class="k">{}</span><span class="m">+{} net</span></button>"#,
-                esc(&e.id),
-                time::fmt_hm(e.start),
-                esc(&e.activity),
-                minutes(e.minutes),
-                kc(e.kcal),
-                kc(extra)
-            );
-        }
-        o.push_str("</div>");
+    w!(
+        o,
+        r#"<section class="grp pane ps"><div class="ghead"><span>Sport</span><span>{}</span></div><button type="button" class="add" data-a="add-sport">{ICON_SEARCH}<span>Add sport</span>{ICON_PLUS}</button><div class="scroll log sl">"#,
+        if sports.is_empty() { String::new() } else { "kcal · above basal".to_string() }
+    );
+    if sports.is_empty() {
+        o.push_str(r#"<p class="empty">No sport logged.</p>"#);
     }
-    o.push_str("</section>");
+    for e in sports {
+        let extra = energy::sport_extra(&d.settings, e);
+        let tag = match e.intensity {
+            Intensity::Normal => String::new(),
+            i => format!(r#" <i class="int {}">{}</i>"#, i.code(), if i == Intensity::High { "+15 %" } else { "−15 %" }),
+        };
+        w!(
+            o,
+            r#"<button type="button" class="lr" data-a="sport" data-id="{}"><span class="t">{}</span><span class="n">{}{tag}</span><span class="q">{}</span><span class="k">{}</span><span class="m">+{}</span></button>"#,
+            esc(&e.id),
+            time::fmt_hm(e.start),
+            esc(&e.activity),
+            minutes(e.minutes),
+            kc(e.kcal),
+            kc(extra)
+        );
+    }
+    o.push_str("</div></section>");
     o
 }
 
-/// The food buttons of the day view: usual foods, or search results.
-pub fn food_chips(st: &State) -> String {
+/// The Add food window's tags: ★ Favourites, each tag of the foods (A→Z), and Other for foods without one.
+pub fn pick_tags(st: &State) -> String {
     let mut o = String::new();
-    let q = st.food_q.trim();
-    let list: Vec<&Food> = if q.is_empty() { st.quick_foods() } else { st.search_foods(q).into_iter().take(30).collect() };
-    for f in &list {
+    let mut chip = |v: &str, label: &str, n: Option<usize>| {
+        w!(
+            o,
+            r#"<button type="button" class="tag" data-a="ptag" data-v="{}" aria-pressed="{}">{}{}</button>"#,
+            esc(v),
+            st.pick_tag == v,
+            esc(label),
+            n.map(|n| format!("<small>{n}</small>")).unwrap_or_default()
+        );
+    };
+    chip(FAVOURITES, "★ Favourites", None);
+    for (t, n) in st.data.food_tags() {
+        chip(&t, &tag_label(&t), Some(n));
+    }
+    let untagged = st.data.foods.iter().filter(|f| f.tags.is_empty()).count();
+    if untagged > 0 {
+        chip(UNTAGGED, "Other", Some(untagged));
+    }
+    o
+}
+
+/// One row of the Add window's list.
+fn pick_row(st: &State, sport: bool, id: &str) -> String {
+    let mut o = String::new();
+    if sport {
+        if let Some(a) = st.data.activity(id) {
+            w!(
+                o,
+                r#"<button type="button" class="pr" data-a="pick" data-id="{}"><span class="n">{}{}</span><span class="m">{} · {} kcal</span></button>"#,
+                esc(id),
+                if a.pinned { "★ " } else { "" },
+                esc(&a.name),
+                minutes(a.default_min),
+                kc(a.kcal_for(a.default_min))
+            );
+        }
+    } else if let Some(f) = st.data.food(id) {
         let (qty, m) = f.default_amount();
         w!(
             o,
-            r#"<button type="button" class="chip{}" data-a="qf" data-id="{}">{}<small>{} · {}</small></button>"#,
-            if f.pinned { " pinned" } else { "" },
-            esc(&f.id),
+            r#"<button type="button" class="pr" data-a="pick" data-id="{}"><span class="n">{}{}</span><span class="m">{} · {} kcal</span></button>"#,
+            esc(id),
+            if f.pinned { "★ " } else { "" },
             esc(&f.name),
             esc(&measure_label(qty, &m)),
             kc(f.nutr_for(qty, &m).kcal)
         );
     }
+    o
+}
+
+/// The Add window's list: what the search finds (and a way to create what is not there yet), or, with
+/// nothing typed, the tag browsed.
+pub fn pick_results(st: &State, sport: bool) -> String {
+    let q = st.pick_q.trim();
+    let mut o = String::new();
     if q.is_empty() {
-        if list.is_empty() && st.data.foods.is_empty() {
-            o.push_str(r#"<span class="hint">No foods yet: tap New, or Scan a pack.</span>"#);
-        } else if list.is_empty() {
-            o.push_str(r#"<span class="hint">Search, or pin foods with ★ in Foods: pinned and most-logged foods show here.</span>"#);
+        let list = st.pick_list(sport);
+        for id in &list {
+            o.push_str(&pick_row(st, sport, id));
         }
-    } else {
-        w!(o, r#"<button type="button" class="chip ghost" data-a="new-food-log" data-v="{0}">{ICON_PLUS}New food “{0}”</button>"#, esc(q));
+        if list.is_empty() {
+            o.push_str(match (sport, st.pick_tag.as_str()) {
+                (true, _) => r#"<p class="hint">No activities yet: tap New activity.</p>"#,
+                (false, FAVOURITES) => r#"<p class="hint">Star foods (★ in their form) or log a few: they show here. Or pick a tag above.</p>"#,
+                _ => r#"<p class="hint">No food with this tag.</p>"#,
+            });
+        }
+        return o;
     }
+    let matches = st.pick_matches(sport);
+    for (id, _) in matches.iter().take(40) {
+        o.push_str(&pick_row(st, sport, id));
+    }
+    if matches.is_empty() {
+        w!(o, r#"<p class="empty">Nothing called “{}” yet.</p>"#, esc(q));
+    }
+    w!(
+        o,
+        r#"<button type="button" class="pr new" data-a="{}">{ICON_PLUS}<span class="n">New {} “{}”</span></button>"#,
+        if sport { "new-act-log" } else { "new-food-log" },
+        if sport { "activity" } else { "food" },
+        esc(q)
+    );
     o
 }
 
@@ -240,7 +286,7 @@ fn month_view(st: &State) -> String {
     let mut o = String::new();
     w!(
         o,
-        r#"<div class="nav"><button type="button" class="ib" data-a="mon-prev" aria-label="Previous month">{ICON_PREV}</button><button type="button" class="title" data-a="mon-today">{}</button><button type="button" class="ib" data-a="mon-next" aria-label="Next month">{ICON_NEXT}</button></div><div class="cal">"#,
+        r#"<div class="nav"><button type="button" class="ib" data-a="mon-prev" aria-label="Previous month">{ICON_PREV}</button><button type="button" class="title" data-a="mon-today">{}</button><button type="button" class="ib" data-a="mon-next" aria-label="Next month">{ICON_NEXT}</button></div><div class="scroll"><div class="cal">"#,
         time::month_label(y, m)
     );
     for i in 0..7 {
@@ -301,6 +347,7 @@ fn month_view(st: &State) -> String {
         );
         w!(o, r#"<p class="note">Averages over the days before today that have food logged; balance total {}.</p>"#, signed(bal));
     }
+    o.push_str("</div>");
     o
 }
 
@@ -314,7 +361,7 @@ fn foods_view(st: &State) -> String {
         st.data.foods.len(),
         esc(&st.dict_q)
     );
-    o.push_str(r#"<div class="tbl tf"><div class="th"><span>Food</span><span>per</span><span>kcal</span><span>P</span><span>C</span><span>F</span><span>Fi</span><span>Pin</span></div><div id="dlist">"#);
+    o.push_str(r#"<div class="tbl tf"><div class="th"><span>Food</span><span>per</span><span>kcal</span><span>Prot</span><span>Fibre</span><span>Pin</span></div><div id="dlist" class="scroll">"#);
     o.push_str(&dict_rows(st));
     o.push_str("</div></div>");
     o
@@ -329,17 +376,16 @@ pub fn dict_rows(st: &State) -> String {
     for f in list {
         w!(
             o,
-            r#"<div class="tr" data-a="edit-food" data-id="{0}" role="button" tabindex="0"><span class="n">{1}</span><span class="u">{2}</span><span>{3}</span><span>{4}</span><span>{5}</span><span>{6}</span><span>{7}</span><button type="button" class="pin" data-a="pin-food" data-id="{0}" aria-pressed="{8}" aria-label="Pin">{9}</button></div>"#,
+            r#"<div class="tr" data-a="edit-food" data-id="{0}" role="button" tabindex="0"><span class="n">{1}{8}</span><span class="u">{2}</span><span>{3}</span><span>{4}</span><span>{5}</span><button type="button" class="pin" data-a="pin-food" data-id="{0}" aria-pressed="{6}" aria-label="Pin">{7}</button></div>"#,
             esc(&f.id),
             esc(&f.name),
-            if f.unit == Unit::Pc { "pc".to_string() } else { format!("100 {}", f.unit.code()) },
+            f.unit.basis(),
             kc(f.per.kcal),
             gr(f.per.protein),
-            gr(f.per.carbs),
-            gr(f.per.fat),
             gr(f.per.fibre),
             f.pinned,
-            if f.pinned { "★" } else { "☆" }
+            if f.pinned { "★" } else { "☆" },
+            if f.tags.is_empty() { String::new() } else { format!("<small>{}</small>", esc(&f.tags.iter().map(|t| tag_label(t)).collect::<Vec<_>>().join(" · "))) }
         );
     }
     o
@@ -353,12 +399,12 @@ fn sport_view(st: &State) -> String {
         st.data.activities.len(),
         esc(&st.act_q)
     );
-    o.push_str(r#"<div class="tbl ta"><div class="th"><span>Activity</span><span>kcal/h</span><span>usual</span><span>Pin</span></div><div id="alist">"#);
+    o.push_str(r#"<div class="tbl ta"><div class="th"><span>Activity</span><span>kcal/h</span><span>usual</span><span>Pin</span></div><div id="alist" class="scroll">"#);
     o.push_str(&act_rows(st));
     o.push_str("</div></div>");
     w!(
         o,
-        r#"<p class="note">kcal/h is the total burnt during the activity, basal included: the day view only adds the part above your basal rate. It is for your weight ({} kg): change your weight in ⚙ and these follow.</p>"#,
+        r#"<p class="note">kcal/h: the average burnt in an hour of it, basal included (the day only adds the part above basal), at your weight ({} kg, ⚙). A session can be logged 15 % lower or higher.</p>"#,
         fmt_qty(st.data.settings.weight)
     );
     o
@@ -413,7 +459,7 @@ fn settings_view(st: &State) -> String {
 <label class="fl w2">Asleep ÷ awake rate<input id="s-ratio" inputmode="decimal" value="{}"></label>
 {}{}
 <button class="btn primary w4">Save</button></form>
-<p class="note">Your weight also sets the kcal per hour of your activities (Sport tab): a new weight rescales them. Awake {} kcal/h, asleep {} kcal/h. Days run from 04:00 to 04:00.</p></section>"#,
+<p class="note">Your weight also sets the kcal per hour of your activities (Sport tab): a new weight rescales them. Awake {} kcal/h, asleep {} kcal/h. Burnt counts from bedtime to bedtime, so a day starts with the night before it; food days change at 04:00.</p></section>"#,
         fmt_qty(s.weight),
         opt(s.height),
         opt(s.age),
@@ -510,19 +556,19 @@ fn when_fields(t: time::Min, label: &str) -> String {
     )
 }
 
-/// A time chosen in quarter hours: ‹ and › step by 15 minutes (moving the date across midnight when
-/// `date` names its field), and the time itself opens a grid of hours and quarters. The value sits in
+/// A time chosen in half hours: ‹ and › step by 30 minutes (moving the date across midnight when
+/// `date` names its field), and the time itself opens a grid of hours and half hours. The value sits in
 /// a hidden input with the field's id, so forms read it like any other.
 pub fn time_field(id: &str, label: &str, t: time::Min, date: Option<&str>) -> String {
     let v = time::fmt_hm(t);
     format!(
-        r#"<div class="fl w2">{}<div class="tp"><button type="button" class="tpb" data-a="tp-step" data-id="{id}" data-v="-1" aria-label="15 minutes earlier">{ICON_PREV}</button><button type="button" class="tpv" data-a="tp-open" data-id="{id}" id="{id}-show">{v}</button><button type="button" class="tpb" data-a="tp-step" data-id="{id}" data-v="1" aria-label="15 minutes later">{ICON_NEXT}</button></div><input type="hidden" id="{id}" data-i="{id}" data-date="{}" value="{v}"></div><div class="tpp w4" id="{id}-pick" hidden></div>"#,
+        r#"<div class="fl w2">{}<div class="tp"><button type="button" class="tpb" data-a="tp-step" data-id="{id}" data-v="-1" aria-label="30 minutes earlier">{ICON_PREV}</button><button type="button" class="tpv" data-a="tp-open" data-id="{id}" id="{id}-show">{v}</button><button type="button" class="tpb" data-a="tp-step" data-id="{id}" data-v="1" aria-label="30 minutes later">{ICON_NEXT}</button></div><input type="hidden" id="{id}" data-i="{id}" data-date="{}" value="{v}"></div><div class="tpp w4" id="{id}-pick" hidden></div>"#,
         esc(label),
         date.unwrap_or("")
     )
 }
 
-/// The grid that opens under a time field: the 24 hours, then the four quarters.
+/// The grid that opens under a time field: the 24 hours, then :00 and :30.
 pub fn time_panel(id: &str, hm: time::Min) -> String {
     let (h, m) = (hm.rem_euclid(DAY) / 60, hm.rem_euclid(DAY) % 60);
     let mut o = String::from(r#"<div class="tph">"#);
@@ -530,18 +576,18 @@ pub fn time_panel(id: &str, hm: time::Min) -> String {
         w!(o, r#"<button type="button" class="tpc{}" data-a="tp-h" data-id="{id}" data-v="{i}">{i:02}</button>"#, if i == h { " on" } else { "" });
     }
     o.push_str(r#"</div><div class="tpm">"#);
-    for q in [0, 15, 30, 45] {
+    for q in (0..60).step_by(time::STEP as usize) {
         w!(o, r#"<button type="button" class="tpc{}" data-a="tp-m" data-id="{id}" data-v="{q}">:{q:02}</button>"#, if q == m { " on" } else { "" });
     }
     o.push_str("</div>");
     o
 }
 
-/// The five values of a food, in the order nutrition labels list them (energy, fat, carbohydrate, fibre,
-/// protein), so they can be typed straight down the table; the keyboard's ↵ goes to the next one.
+/// The three values of a food, in the order nutrition labels list them (energy, fibre, protein), so they
+/// can be typed straight down the table; the keyboard's ↵ goes to the next one.
 fn nutr_fields(n: Option<&Nutr>) -> String {
     let mut o = String::new();
-    for (i, label) in [(0, "kcal"), (3, "Fat"), (2, "Carbs"), (4, "Fibre"), (1, "Protein")] {
+    for (i, label) in [(0, "kcal"), (2, "Fibre · g"), (1, "Protein · g")] {
         w!(
             o,
             r#"<label class="fl">{label}<input id="f-{}" inputmode="decimal" enterkeyhint="next" value="{}"></label>"#,
@@ -569,28 +615,15 @@ pub fn dialog(st: &State) -> String {
             o.push_str(&dlg_head(&name));
             o.push_str(r#"<div class="fg">"#);
             o.push_str(&when_fields(at, ""));
+            w!(o, r#"<div class="fl w4">Quantity<div class="qbox" id="f-qbox">{}</div></div>"#, qty_box(qty, &measure));
             if measures.len() > 1 {
+                let ug = food.and_then(|f| f.size_of(UNIT)).unwrap_or(0.0);
                 w!(
                     o,
-                    r#"<label class="fl w2">Quantity<input id="f-qty" data-i="f-qty" inputmode="decimal" value="{}"></label><label class="fl w2">Of<select id="f-qu" data-i="f-qu">"#,
-                    field_num(qty, false)
-                );
-                for m in &measures {
-                    let label = match (m.as_str(), food) {
-                        ("g" | "ml", _) => m.clone(),
-                        ("pc", _) => "pieces".into(),
-                        (_, Some(f)) => format!("{m} ({} {})", fmt_qty(f.size_of(m).unwrap_or(0.0)), f.unit.code()),
-                        _ => m.clone(),
-                    };
-                    w!(o, r#"<option value="{}"{}>{}</option>"#, esc(m), if *m == measure { " selected" } else { "" }, esc(&label));
-                }
-                o.push_str("</select></label>");
-            } else {
-                w!(
-                    o,
-                    r#"<label class="fl w2">Quantity<span class="iu"><input id="f-qty" data-i="f-qty" inputmode="decimal" value="{}"><i>{}</i></span></label>"#,
-                    field_num(qty, false),
-                    esc(if measure == "pc" { "pieces" } else { &measure })
+                    r#"<label class="fl w4">Counted in<select id="f-qu" data-i="f-qu"><option value="g"{}>grams</option><option value="unit"{}>units ({} g each)</option></select></label>"#,
+                    if measure == "g" { " selected" } else { "" },
+                    if measure == UNIT { " selected" } else { "" },
+                    fmt_qty(ug)
                 );
             }
             o.push_str("</div>");
@@ -613,39 +646,30 @@ pub fn dialog(st: &State) -> String {
             );
             o.push_str(&when_fields(start, "Start"));
             o.push_str("</div>");
-            let k = st.sport_kcal(id.as_deref(), activity_id, mins).unwrap_or(0.0);
+            let int = old.map(|e| e.intensity).unwrap_or_default();
+            o.push_str(r#"<div class="fg"><div class="fl">Intensity<div class="seg">"#);
+            for i in Intensity::ALL {
+                w!(o, r#"<button type="button" data-a="int" data-v="{}" aria-pressed="{}">{}</button>"#, i.code(), i == int, i.label());
+            }
+            w!(o, r#"</div><input type="hidden" id="f-int" data-i="f-int" value="{}"></div></div>"#, int.code());
+            let k = st.sport_kcal(id.as_deref(), activity_id, mins, int).unwrap_or(0.0);
             w!(o, r#"<p class="prev" id="f-prev">{}</p>"#, sport_line(k, mins));
-            o.push_str(r#"<p class="note">Start follows “now − duration” until you change it. The kcal follow the duration; to change the rate, edit the activity in the Sport tab.</p>"#);
+            o.push_str(r#"<p class="note">Start follows “now − duration” until you change it. The kcal follow the duration at the activity's average rate; Low or Extra when the session felt easier or harder than usual.</p>"#);
             o.push_str(&dlg_foot(old.is_some(), "Save"));
         }
         Dlg::Food { id, prefill, then_log } => {
             let old = id.as_deref().and_then(|id| data.food(id));
-            let (name, unit, per, (dq, dm), pinned, barcode, portions) = match (old, prefill) {
-                (Some(f), _) => (
-                    f.name.clone(),
-                    f.unit,
-                    Some(f.per),
-                    f.default_amount(),
-                    f.pinned,
-                    f.barcode.clone(),
-                    f.portions.iter().map(|p| (p.name.clone(), p.size)).collect::<Vec<_>>(),
-                ),
+            // A new food made from the Add window belongs to the tag browsed there.
+            let browsed = if *then_log && st.pick_tag != FAVOURITES && st.pick_tag != UNTAGGED { vec![st.pick_tag.clone()] } else { Vec::new() };
+            let (name, unit, per, ug, (dq, dm), pinned, barcode, tags) = match (old, prefill) {
+                (Some(f), _) => (f.name.clone(), f.unit, Some(f.per), f.unit_g, f.default_amount(), f.pinned, f.barcode.clone(), f.tags.clone()),
                 (None, Some(p)) => {
-                    let ps: Vec<(String, f64)> = if p.portion > 0.0 && p.unit != Unit::Pc {
-                        let n = p.portion_name.trim().to_lowercase();
-                        vec![(if n.is_empty() { "portion".into() } else { n }, p.portion)]
-                    } else {
-                        Vec::new()
-                    };
-                    let amount = match ps.first() {
-                        Some((n, _)) => (1.0, n.clone()),
-                        None if p.unit == Unit::Pc => (1.0, "pc".into()),
-                        None => (100.0, p.unit.code().to_string()),
-                    };
+                    let ug = if p.unit == Unit::G { p.portion.max(0.0) } else { 0.0 };
+                    let amount = if p.unit == Unit::Pc || ug > 0.0 { (1.0, UNIT.to_string()) } else { (100.0, "g".to_string()) };
                     let per = if p.per == Nutr::default() { None } else { Some(p.per) };
-                    (p.name.clone(), p.unit, per, amount, false, p.code.clone(), ps)
+                    (p.name.clone(), p.unit, per, ug, amount, false, p.code.clone(), browsed)
                 }
-                (None, None) => (String::new(), Unit::G, None, (100.0, "g".into()), false, String::new(), Vec::new()),
+                (None, None) => (String::new(), Unit::G, None, 0.0, (100.0, "g".into()), false, String::new(), browsed),
             };
             o.push_str(&dlg_head(if old.is_some() { "Food" } else if *then_log { "New food, then log it" } else { "New food" }));
             w!(
@@ -656,34 +680,21 @@ pub fn dialog(st: &State) -> String {
             );
             w!(
                 o,
-                r#"<div class="fg"><label class="fl w2">Measured in<select id="f-unit" data-i="f-unit">{}</select></label></div><div class="sub">Values <span id="f-basis">per {}</span></div><div class="fg g5">"#,
+                r#"<div class="fg"><label class="fl w4">Values given<select id="f-unit" data-i="f-unit">{}</select></label></div><div class="sub">Values <span id="f-basis">per {}</span></div><div class="fg nf">"#,
                 unit_options(unit),
                 unit.basis()
             );
             o.push_str(&nutr_fields(per.as_ref()));
-            o.push_str(r#"</div><div class="sub">Portions · e.g. slice = 25 g</div><div class="fg">"#);
-            let suffix = if unit == Unit::Pc { "" } else { unit.code() };
-            let rows = (portions.len() + 2).min(crate::state::PN.len());
-            for i in 0..rows {
-                let (pn, pq) = portions.get(i).cloned().unwrap_or_default();
-                w!(
-                    o,
-                    r#"<label class="fl w2">Portion<input id="f-pn-{i}" data-i="f-pn" value="{}" placeholder="{}"></label><label class="fl w2">Size<span class="iu"><input id="f-pq-{i}" inputmode="decimal" value="{}"><i id="f-pu-{i}">{suffix}</i></span></label>"#,
-                    esc(&pn),
-                    if i == 0 { "e.g. slice" } else { "" },
-                    field_num(pq, true)
-                );
-            }
-            let names: Vec<String> = portions.iter().map(|p| p.0.clone()).collect();
+            w!(o, r#"</div><div id="f-amt">{}</div>"#, food_amount(unit, ug, dq, dm == UNIT));
             w!(
                 o,
-                r#"</div><div class="fg"><label class="fl w2">Usual amount<input id="f-dq" inputmode="decimal" value="{}"></label><label class="fl w2">Of<select id="f-dqu">{}</select></label></div>"#,
-                field_num(dq, false),
-                measure_options(unit, &names, &dm)
+                r#"<div class="sub">Tags · to find it in Add food</div><div class="tags" id="f-tagchips">{}</div><div class="fg"><label class="fl w4">Tags, comma-separated<input id="f-tags" data-i="f-tags" value="{}" placeholder="e.g. proteins, home cooked" autocapitalize="none"></label></div>"#,
+                tag_toggles(data, &tags),
+                esc(&tags.join(", "))
             );
             w!(
                 o,
-                r#"<div class="fg"><label class="fl w2">Barcode<input id="f-barcode" inputmode="numeric" value="{}"></label><label class="cb w2"><input type="checkbox" id="f-pin"{}>Pinned (one-tap button)</label></div>"#,
+                r#"<div class="fg"><label class="fl w4">Barcode<input id="f-barcode" inputmode="numeric" value="{}"></label><label class="cb w4"><input type="checkbox" id="f-pin"{}>★ Favourite: first in Add food</label></div>"#,
                 esc(&barcode),
                 if pinned { " checked" } else { "" }
             );
@@ -694,8 +705,8 @@ pub fn dialog(st: &State) -> String {
             o.push_str(&dlg_head(if old.is_some() { "Activity" } else if *then_log { "New activity, then log it" } else { "New activity" }));
             w!(
                 o,
-                r#"<div class="fg"><label class="fl w4">Name<input id="f-name" value="{}"></label><label class="fl w2">Total kcal per hour<input id="f-kph" inputmode="decimal" value="{}"></label><label class="fl w2">Usual duration<span class="iu"><input id="f-dmin" inputmode="decimal" value="{}"><i>min</i></span></label><label class="cb w2"><input type="checkbox" id="f-pin"{}>Pinned (one-tap)</label></div>"#,
-                esc(old.map(|a| a.name.as_str()).unwrap_or("")),
+                r#"<div class="fg"><label class="fl w4">Name<input id="f-name" value="{}"></label><label class="fl w2">Total kcal per hour<input id="f-kph" inputmode="decimal" value="{}"></label><label class="fl w2">Usual duration<span class="iu"><input id="f-dmin" inputmode="decimal" value="{}"><i>min</i></span></label><label class="cb w2"><input type="checkbox" id="f-pin"{}>★ Favourite: first in Add sport</label></div>"#,
+                esc(old.map(|a| a.name.as_str()).unwrap_or(st.pick_q.trim())),
                 old.map(|a| field_num(a.kcal_per_hour, false)).unwrap_or_default(),
                 field_num(old.map(|a| a.default_min).unwrap_or(60.0), false),
                 if old.map(|a| a.pinned).unwrap_or(false) { " checked" } else { "" }
@@ -704,15 +715,38 @@ pub fn dialog(st: &State) -> String {
             let at = |met: f64| kc((met * wt).round());
             w!(
                 o,
-                r#"<p class="note">Everything burnt in an hour of it, basal included, at your weight ({} kg, ⚙): it follows when your weight changes. For a guide, at {} kg: walking 5 km/h {}, cycling at an easy pace {}, badminton {}, running 10 km/h {}.</p>"#,
+                r#"<p class="note">The average burnt in an hour of it, basal included, at your weight ({} kg, ⚙): it follows when your weight changes. Name it plainly (Cycling, not Cycling 18 km/h): a session can be logged 15 % lower or higher. Averages at {} kg: walking {}, cycling {}, swimming {}, badminton {}, running {}.</p>"#,
                 fmt_qty(wt),
                 fmt_qty(wt),
                 at(3.5),
                 at(6.8),
+                at(5.8),
                 at(7.0),
                 at(9.8)
             );
             o.push_str(&dlg_foot(old.is_some(), if *then_log { "Save and log" } else { "Save" }));
+        }
+        Dlg::Add { sport } => {
+            let sport = *sport;
+            o.push_str(&dlg_head(if sport { "Add sport" } else { "Add food" }));
+            w!(
+                o,
+                r#"<label class="search">{ICON_SEARCH}<input id="pick-q" data-i="pick-q" type="search" placeholder="Search your {} {}" autocomplete="off" enterkeyhint="go"></label>"#,
+                if sport { data.activities.len() } else { data.foods.len() },
+                if sport { "activities" } else { "foods" }
+            );
+            if !sport {
+                w!(o, r#"<div class="tags" id="ptags">{}</div>"#, pick_tags(st));
+            }
+            w!(o, r#"<div class="plist" id="plist">{}</div>"#, pick_results(st, sport));
+            if sport {
+                w!(o, r#"<div class="df pickf"><button type="button" class="btn" data-a="new-act-log">{ICON_PLUS}New activity</button></div>"#);
+            } else {
+                w!(
+                    o,
+                    r#"<div class="df pickf"><button type="button" class="btn" data-a="scan-log">{ICON_SCAN}Scan</button><button type="button" class="btn" data-a="new-food-log">{ICON_PLUS}New food</button></div>"#
+                );
+            }
         }
         Dlg::Scan { .. } => {
             o.push_str(&dlg_head("Scan a barcode or QR code"));
@@ -749,37 +783,71 @@ pub fn estimate_note(s: &Settings) -> String {
     }
 }
 
-/// The options of the food dialog's unit select: grams or millilitres, and pieces only for a food already
-/// counted that way (new foods always get values per 100 g or 100 ml).
+/// The options of the food dialog's unit select: per 100 g, or per unit for a food whose weight is unknown.
 pub fn unit_options(unit: Unit) -> String {
     let mut o = String::new();
-    for (u, label) in [(Unit::G, "grams"), (Unit::Ml, "millilitres"), (Unit::Pc, "pieces (no weight)")] {
-        if u != Unit::Pc || unit == Unit::Pc {
-            w!(o, r#"<option value="{}"{}>{label}</option>"#, u.code(), if u == unit { " selected" } else { "" });
-        }
+    for (u, label) in [(Unit::G, "per 100 g"), (Unit::Pc, "per unit (weight unknown)")] {
+        w!(o, r#"<option value="{}"{}>{label}</option>"#, u.code(), if u == unit { " selected" } else { "" });
     }
     o
 }
 
-/// The options of the "usual amount of" select: the unit, then each named portion.
-pub fn measure_options(unit: Unit, names: &[String], selected: &str) -> String {
-    let mut seen: Vec<String> = Vec::new();
-    if unit != Unit::Pc {
-        for n in names.iter().map(|n| n.trim()) {
-            if !n.is_empty() && !matches!(norm_measure(n).as_str(), "g" | "ml" | "pc") && !seen.iter().any(|s| s.eq_ignore_ascii_case(n)) {
-                seen.push(n.to_string());
-            }
+/// The options of the "usual amount counted in" select: grams, and units when a unit has a weight.
+pub fn measure_options(has_unit: bool, units: bool) -> String {
+    let mut o = format!(r#"<option value="g"{}>grams</option>"#, if units && has_unit { "" } else { " selected" });
+    if has_unit {
+        w!(o, r#"<option value="unit"{}>units</option>"#, if units { " selected" } else { "" });
+    }
+    o
+}
+
+/// The food dialog's amounts: what one unit weighs (for a food in grams) and the usual amount.
+pub fn food_amount(unit: Unit, unit_g: f64, dq: f64, units: bool) -> String {
+    let mut o = String::new();
+    if unit == Unit::Pc {
+        w!(
+            o,
+            r#"<div class="fg"><label class="fl w4">Usual amount<span class="iu"><input id="f-dq" inputmode="decimal" value="{}"><i>units</i></span></label><input type="hidden" id="f-dqu" value="unit"></div>"#,
+            field_num(dq, false)
+        );
+        return o;
+    }
+    w!(
+        o,
+        r#"<div class="fg"><label class="fl w4">One unit weighs<span class="iu"><input id="f-ug" data-i="f-ug" inputmode="decimal" value="{}" placeholder="a croissant, a slice, a bar"><i>g</i></span></label><label class="fl w2">Usual amount<input id="f-dq" inputmode="decimal" value="{}"></label><label class="fl w2">Counted in<select id="f-dqu">{}</select></label></div>"#,
+        field_num(unit_g, true),
+        field_num(dq, false),
+        measure_options(unit_g > 0.0, units)
+    );
+    o
+}
+
+/// The quantity of the log form: − and + around it when it counts units.
+pub fn qty_box(qty: f64, measure: &str) -> String {
+    if measure == UNIT {
+        format!(
+            r#"<button type="button" class="stp" data-a="step" data-v="-1" aria-label="One less">−</button><span class="iu"><input id="f-qty" data-i="f-qty" inputmode="decimal" value="{}"><i>unit</i></span><button type="button" class="stp" data-a="step" data-v="1" aria-label="One more">+</button>"#,
+            field_num(qty, false)
+        )
+    } else {
+        format!(r#"<span class="iu"><input id="f-qty" data-i="f-qty" inputmode="decimal" value="{}"><i>g</i></span>"#, field_num(qty, false))
+    }
+}
+
+/// The food dialog's tag buttons: every tag in use, and those typed for this food, pressed when it has them.
+pub fn tag_toggles(data: &Data, current: &[String]) -> String {
+    let mut all: Vec<String> = data.food_tags().into_iter().map(|(t, _)| t).collect();
+    for t in current {
+        if !all.contains(t) {
+            all.push(t.clone());
         }
     }
-    let sel = seen.iter().position(|n| n.eq_ignore_ascii_case(selected.trim()));
-    let mut o = format!(
-        r#"<option value="{}"{}>{}</option>"#,
-        unit.code(),
-        if sel.is_none() { " selected" } else { "" },
-        if unit == Unit::Pc { "pieces" } else { unit.code() }
-    );
-    for (i, n) in seen.iter().enumerate() {
-        w!(o, r#"<option value="{0}"{1}>{0}</option>"#, esc(n), if sel == Some(i) { " selected" } else { "" });
+    let mut o = String::new();
+    for t in &all {
+        w!(o, r#"<button type="button" class="tag" data-a="tag" data-v="{}" aria-pressed="{}">{}</button>"#, esc(t), current.contains(t), esc(&tag_label(t)));
+    }
+    if all.is_empty() {
+        o.push_str(r#"<p class="hint">No tags yet: type some below.</p>"#);
     }
     o
 }
@@ -801,12 +869,11 @@ pub fn off_results(st: &State) -> String {
     for (i, it) in st.off.iter().enumerate() {
         w!(
             o,
-            r#"<button type="button" class="offr" data-a="off-pick" data-v="{i}"><span class="n">{}</span><span class="m">{} kcal · P {} · C {} · F {}</span></button>"#,
+            r#"<button type="button" class="offr" data-a="off-pick" data-v="{i}"><span class="n">{}</span><span class="m">{} kcal · protein {} · fibre {}</span></button>"#,
             esc(&it.name),
             kc(it.per.kcal),
             gr(it.per.protein),
-            gr(it.per.carbs),
-            gr(it.per.fat)
+            gr(it.per.fibre)
         );
     }
     o
@@ -864,11 +931,27 @@ mod tests {
             Dlg::Food { id: None, prefill: Some(crate::off::OffItem { portion: 30.0, ..Default::default() }), then_log: true },
             Dlg::Activity { id: None, then_log: true },
             Dlg::Scan { then_log: true },
+            Dlg::Add { sport: false },
+            Dlg::Add { sport: true },
         ] {
             st.open(d);
             assert!(dialog(&st).starts_with("<form"));
             assert!(!dialog(&st).contains("MET"));
         }
+        // The Add window: favourites first, then what the search finds, and a way to create it.
+        st.open(Dlg::Add { sport: false });
+        assert!(dialog(&st).contains(r#"data-a="pick" data-id="r""#), "a pinned food is a favourite");
+        st.pick_q = "ric".into();
+        let r = pick_results(&st, false);
+        assert!(r.contains(r#"data-id="r""#) && r.contains("New food “ric”"), "{r}");
+        st.pick_q = "zz".into();
+        assert!(pick_results(&st, false).contains("Nothing called"));
+        st.pick_q = "ru".into();
+        assert!(pick_results(&st, true).contains(r#"data-id="a""#));
+        // The sport form offers the two intensities around the average.
+        st.open(Dlg::Sport { id: None, activity_id: "a".into() });
+        let h = dialog(&st);
+        assert!(h.contains(r#"data-v="low""#) && h.contains(r#"data-v="high""#) && h.contains(r#"id="f-int""#));
         assert!(toast(&st).contains("Undo"));
     }
 }

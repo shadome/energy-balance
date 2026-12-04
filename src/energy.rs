@@ -1,4 +1,8 @@
-//! Energy burnt and eaten over an app day (04:00 → 04:00).
+//! Energy burnt and eaten over an app day.
+//!
+//! Food belongs to the app day it was eaten on (04:00 → 04:00). Burnt counts from bedtime to bedtime: the
+//! night before you wake up belongs to the day, so with sleep 01:00–09:00, 3 Dec burns from 3 Dec 01:00 to
+//! 4 Dec 01:00 and its curve has the night's energy at 09:00 and stops at bedtime.
 //!
 //! Basal: the maintenance figure is spread over the 24 h so that an hour asleep burns `sleep_ratio` times
 //! an hour awake, and the day adds up to exactly the maintenance figure.
@@ -10,6 +14,18 @@ use crate::time::{self, Min, DAY};
 
 fn sleep_len(s: &Settings) -> i64 {
     (s.sleep_to - s.sleep_from).rem_euclid(DAY)
+}
+
+/// What day `day` burns over: from the bedtime before its wake-up to the next bedtime.
+pub fn burn_window(s: &Settings, day: i64) -> (Min, Min) {
+    let bed = time::at_on_day(day, s.sleep_to) - sleep_len(s);
+    (bed, bed + DAY)
+}
+
+/// The awake part of day `day` (wake-up → bedtime): what the day chart shows.
+pub fn awake_window(s: &Settings, day: i64) -> (Min, Min) {
+    let (bed, end) = burn_window(s, day);
+    (bed + sleep_len(s), end)
 }
 
 /// (awake, asleep) burn rates in kcal per minute.
@@ -43,10 +59,10 @@ fn overlaps(e: &SportEntry, from: Min, to: Min) -> bool {
     e.start < to && e.end().max(e.start + 1) > from
 }
 
-/// Total burnt from the start of `day` until `t` (clamped to the day).
+/// Total burnt from the start of `day`'s burn window until `t` (clamped to the window).
 pub fn burnt_until(s: &Settings, day: i64, sports: &[&SportEntry], t: Min) -> f64 {
-    let ds = time::day_start(day);
-    let t = t.clamp(ds, ds + DAY);
+    let (ds, de) = burn_window(s, day);
+    let t = t.clamp(ds, de);
     let mut kcal = basal_between(s, ds, t);
     for e in sports {
         let (a, b) = (e.start, e.end());
@@ -63,10 +79,10 @@ pub fn burnt_until(s: &Settings, day: i64, sports: &[&SportEntry], t: Min) -> f6
     kcal
 }
 
-/// Sessions that burn energy during `day` (including one that started the evening before).
+/// Sessions that burn energy during `day`'s burn window.
 pub fn sports_in(data: &Data, day: i64) -> Vec<&SportEntry> {
-    let ds = time::day_start(day);
-    data.sport_log.iter().filter(|e| overlaps(e, ds, ds + DAY)).collect()
+    let (ds, de) = burn_window(&data.settings, day);
+    data.sport_log.iter().filter(|e| overlaps(e, ds, de)).collect()
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -103,22 +119,19 @@ pub fn summarize(data: &Data, day: i64, now: Min) -> DaySummary {
         sum.sport_kcal += e.kcal;
     }
     let sports = sports_in(data, day);
-    let ds = time::day_start(day);
-    sum.burnt = burnt_until(s, day, &sports, ds + DAY);
+    sum.burnt = burnt_until(s, day, &sports, burn_window(s, day).1);
     if time::day_of(now) == day {
         sum.burnt_now = Some(burnt_until(s, day, &sports, now));
     }
     sum
 }
 
-/// Cumulative burnt kcal at every point where the curve bends, as (minutes since 04:00, kcal).
-/// The curve is straight between these points.
+/// Cumulative burnt kcal over the awake part of the day at every point where the curve bends, as
+/// (minutes since wake-up, kcal); it starts at what the night burnt. The curve is straight between points.
 pub fn burnt_series(s: &Settings, day: i64, sports: &[&SportEntry], now: Option<Min>) -> Vec<(i64, f64)> {
-    let ds = time::day_start(day);
-    let mut xs: Vec<i64> = vec![0, DAY];
-    for b in [s.sleep_from, s.sleep_to] {
-        xs.push((b - time::DAY_START).rem_euclid(DAY));
-    }
+    let (ds, de) = awake_window(s, day);
+    let len = de - ds;
+    let mut xs: Vec<i64> = vec![0, len];
     for e in sports {
         xs.push(e.start - ds);
         xs.push(e.end() - ds);
@@ -126,21 +139,21 @@ pub fn burnt_series(s: &Settings, day: i64, sports: &[&SportEntry], now: Option<
     if let Some(n) = now {
         xs.push(n - ds);
     }
-    xs.retain(|x| (0..=DAY).contains(x));
+    xs.retain(|x| (0..=len).contains(x));
     xs.sort_unstable();
     xs.dedup();
     xs.into_iter().map(|x| (x, burnt_until(s, day, sports, ds + x))).collect()
 }
 
-/// Cumulative eaten kcal as a step curve: (minutes since 04:00, kcal) from 0 to `end`.
-pub fn eaten_series(day: i64, entries: &[&FoodEntry], end: i64) -> Vec<(i64, f64)> {
-    let ds = time::day_start(day);
+/// Cumulative eaten kcal as a step curve over `len` minutes from `from` (the awake window), as
+/// (minutes since `from`, kcal) from 0 to `end`. Food eaten outside the window sits on its edges.
+pub fn eaten_series(from: Min, len: i64, entries: &[&FoodEntry], end: i64) -> Vec<(i64, f64)> {
     let mut pts = vec![(0, 0.0)];
     let mut total = 0.0;
     let mut es: Vec<&&FoodEntry> = entries.iter().collect();
     es.sort_by_key(|e| e.at);
     for e in es {
-        let x = (e.at - ds).clamp(0, DAY);
+        let x = (e.at - from).clamp(0, len);
         pts.push((x, total));
         total += e.n.kcal;
         pts.push((x, total));
@@ -172,9 +185,16 @@ mod tests {
         assert!(asleep(&s, ds));
         assert!(!asleep(&s, ds + 300));
         assert!(asleep(&s, ds + 21 * 60));
+        // Burnt runs from 1 Dec 01:00 to 2 Dec 01:00; the chart shows 09:00 → 01:00, starting with the night.
+        assert_eq!(burn_window(&s, day), (parse_dt("2026-12-01T01:00:00").unwrap(), parse_dt("2026-12-02T01:00:00").unwrap()));
+        assert_eq!(awake_window(&s, day).0, parse_dt("2026-12-01T09:00:00").unwrap());
         let series = burnt_series(&s, day, &[], None);
-        assert_eq!(series.iter().map(|p| p.0).collect::<Vec<_>>(), vec![0, 300, 1260, 1440]);
-        assert!(approx(series[1].1, 300.0 * z));
+        assert_eq!(series.iter().map(|p| p.0).collect::<Vec<_>>(), vec![0, 960]);
+        assert!(approx(series[0].1, 480.0 * z));
+        assert!(approx(series[1].1, 2200.0));
+        // A bedtime before midnight: the night starts the evening before.
+        let late = Settings { sleep_from: 23 * 60, sleep_to: 7 * 60, ..Settings::default() };
+        assert_eq!(burn_window(&late, day).0, parse_dt("2026-11-30T23:00:00").unwrap());
     }
 
     #[test]
@@ -188,12 +208,15 @@ mod tests {
             activity_id: String::new(),
             activity: "Run".into(),
             kcal: 660.0,
+            intensity: Default::default(),
         };
         assert!(approx(sport_extra(&s, &run), 600.0));
         let sports = [&run];
-        let ds = time::day_start(day);
-        assert!(approx(burnt_until(&s, day, &sports, ds + DAY), 1440.0 + 600.0));
-        assert!(approx(burnt_until(&s, day, &sports, parse_dt("2026-12-01T18:30:00").unwrap()), 870.0 + 300.0));
+        let (ds, de) = burn_window(&s, day);
+        assert!(approx(burnt_until(&s, day, &sports, de), 1440.0 + 600.0));
+        assert!(approx(burnt_until(&s, day, &sports, ds + DAY + 60), 1440.0 + 600.0), "nothing after bedtime");
+        // From 01:00 to 18:30 is 17 h 30 at 1 kcal/min, plus half the run.
+        assert!(approx(burnt_until(&s, day, &sports, parse_dt("2026-12-01T18:30:00").unwrap()), 1050.0 + 300.0));
         let low = SportEntry { kcal: 10.0, ..run.clone() };
         assert!(approx(sport_extra(&s, &low), 0.0));
     }
@@ -219,9 +242,13 @@ mod tests {
         assert!(approx(sum.eaten.kcal, 1200.0));
         assert!(sum.burnt_now.unwrap() < sum.burnt);
         let entries: Vec<&FoodEntry> = data.food_entries(day).collect();
-        let pts = eaten_series(day, &entries, 720);
+        let (from, to) = awake_window(&data.settings, day);
+        let pts = eaten_series(from, to - from, &entries, 720);
         assert_eq!(pts.first(), Some(&(0, 0.0)));
-        assert_eq!(pts.last(), Some(&(1320, 1200.0)));
+        // 08:00 is before wake-up (09:00): on the left edge. 02:00 the next night is after bedtime: on the right edge.
+        assert_eq!(pts[1], (0, 0.0));
+        assert_eq!(pts[2], (0, 400.0));
+        assert_eq!(pts.last(), Some(&(960, 1200.0)));
         assert!(summarize(&data, day - 1, now).is_empty());
     }
 }

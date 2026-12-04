@@ -16,20 +16,19 @@ function dt(d, hm) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d
 
 function seed() {
   const foods = [
-    ['porridge', 'Porridge oats', 'g', 372, 13.5, 58.7, 7, 10, 80, 'x'],
-    ['skyr', 'Skyr natural', 'g', 63, 11, 4, 0.2, 0, 150, 'x'],
-    ['banana', 'Banana', 'pc', 105, 1.3, 27, 0.4, 3.1, 1, ''],
-    ['tofu', 'Tofu, firm', 'g', 145, 15, 2, 8.7, 2.3, 200, ''],
-    ['rice', 'Basmati rice, cooked', 'g', 130, 2.7, 28, 0.3, 0.4, 250, ''],
-    ['chili', 'Chili sin carne (mine)', 'g', 105, 6, 14, 2.5, 5.5, 400, 'x'],
-    ['coffee', 'Coffee with milk', 'pc', 25, 1.3, 1.9, 1.3, 0, 1, ''],
-    ['bread', 'Wholemeal bread', 'g', 247, 13, 41, 3.4, 7, 60, ''],
-    ['bag', 'Baguette', 'g', 274, 9.4, 56, 1.3, 2.9, 1, 'x'],
-  ].map(([id, name, unit, kcal, protein, carbs, fat, fibre, default_qty, pinned]) =>
-    ({ id, name, unit, kcal, protein, carbs, fat, fibre, default_qty, default_portion: '', pinned, barcode: '' }));
+    ['porridge', 'Porridge oats', 'g', 372, 13.5, 58.7, 7, 10, 80, 'x', 'breakfast'],
+    ['skyr', 'Skyr natural', 'g', 63, 11, 4, 0.2, 0, 150, 'x', 'proteins, breakfast'],
+    ['banana', 'Banana', 'pc', 105, 1.3, 27, 0.4, 3.1, 1, '', 'fruits'],
+    ['tofu', 'Tofu, firm', 'g', 145, 15, 2, 8.7, 2.3, 200, '', 'proteins, home cooked'],
+    ['rice', 'Basmati rice, cooked', 'g', 130, 2.7, 28, 0.3, 0.4, 250, '', 'home cooked'],
+    ['chili', 'Chili sin carne (mine)', 'g', 105, 6, 14, 2.5, 5.5, 400, 'x', 'home cooked'],
+    ['coffee', 'Coffee with milk', 'pc', 25, 1.3, 1.9, 1.3, 0, 1, '', ''],
+    ['bread', 'Wholemeal bread', 'g', 247, 13, 41, 3.4, 7, 60, '', 'bread'],
+    ['bag', 'Baguette', 'g', 274, 9.4, 56, 1.3, 2.9, 1, 'x', 'bread'],
+  ].map(([id, name, unit, kcal, protein, carbs, fat, fibre, default_qty, pinned, tags]) =>
+    ({ id, name, unit, kcal, protein, carbs, fat, fibre, default_qty, default_portion: '', unit_g: '', pinned, barcode: '', tags }));
   foods[1].barcode = '3033490004521';
-  foods[8].default_portion = 'piece';
-  const portions = [['p1', 'piece', 250], ['p2', 'half', 125], ['p3', 'slice', 25]].map(([id, portion, size]) => ({ id, food_id: 'bag', food: 'Baguette', portion, size }));
+  Object.assign(foods[8], { default_portion: 'unit', unit_g: 250 });
   const activities = [
     { id: 'run', name: 'Run', kcal_per_hour: 720, default_min: 45, pinned: 'x' },
     { id: 'bad', name: 'Badminton', kcal_per_hour: 525, met: 7, default_min: 90, pinned: 'x' },
@@ -56,7 +55,7 @@ function seed() {
     if (i % 7 === 2) sport_log.push({ id: `b${i}`, start: dt(d, '20:00'), minutes: 90, activity_id: 'bad', activity: 'Badminton', kcal: 780 });
   }
   const settings = [['maintenance_kcal', '2300'], ['sleep_from', '01:00'], ['sleep_to', '09:00'], ['sleep_ratio', '0.65']].map(([key, value]) => ({ key, value }));
-  return { foods, portions, activities, food_log, sport_log, settings };
+  return { foods, activities, food_log, sport_log, settings };
 }
 
 (async () => {
@@ -121,106 +120,149 @@ function seed() {
   const eatenBefore = await text('.stats .st b');
   await shot('02-day');
 
-  // 3. One tap on a pinned food, then undo, then again.
-  await page.click('#fchips [data-a=qf][data-id=skyr]');
+  const synced = () => page.waitForFunction(() => document.querySelector('.sync').textContent.includes('✓'));
+  const save = async () => { await page.click('#dlg button.primary'); };
+  const closed = () => page.waitForFunction(() => !document.querySelector('#dlg').open);
+
+  // 3. Add food: a full-screen window on the favourites; a pick asks the amount, then logs it. Undo, then again.
+  await page.click('[data-a=add-food]');
+  await page.waitForSelector('#dlg[open] #plist [data-a=pick]');
+  assert.strictEqual(await page.getAttribute('#ptags [data-v=""]', 'aria-pressed'), 'true', 'favourites first');
+  assert.ok(await page.locator('#ptags [data-v="home cooked"]').count() === 1 && await page.locator('#ptags [data-v="~"]').count() === 1, 'the tags, and Other');
+  await shot('03-add-food');
+  await page.click('#plist [data-a=pick][data-id=skyr]');
+  await page.waitForSelector('#dlg #f-qty');
+  assert.strictEqual(await page.inputValue('#f-qty'), '150');
+  assert.strictEqual(await page.locator('#dlg [data-a=step]').count(), 0, 'no − / + for grams');
+  await save();
   await page.waitForSelector('.toast');
-  assert.ok((await text('.toast')).includes('Skyr natural 150 g'));
-  await page.waitForFunction(() => document.querySelector('.sync').textContent.includes('✓'));
+  assert.ok((await text('.toast')).includes('Skyr natural 150 g'), await text('.toast'));
+  await synced();
   assert.strictEqual(posts.length, 1);
   assert.strictEqual(posts[0].ops[0].row.datetime, '2026-12-03T14:30:00');
   assert.strictEqual(posts[0].ops[0].row.kcal, 94.5);
   await page.click('.toast [data-a=undo]');
-  await page.waitForFunction(() => document.querySelector('.sync').textContent.includes('✓'));
+  await synced();
   assert.strictEqual(posts[1].ops[0].op, 'del');
   assert.strictEqual(await text('.stats .st b'), eatenBefore);
-  await page.click('#fchips [data-a=qf][data-id=skyr]');
-  await page.click('.toast [data-a=toast-edit]');
+  await page.click('[data-a=add-food]');
+  await page.click('#plist [data-a=pick][data-id=skyr]');
   await page.fill('#f-qty', '200');
   assert.ok((await text('#f-prev')).includes('126'), 'live preview');
-  await page.click('#dlg button.primary');
-  await page.waitForSelector('#dlg[open]', { state: 'detached' }).catch(() => {});
-  assert.ok(!(await page.locator('#dlg').evaluate((d) => d.open)));
+  await save();
+  await closed();
 
-  // 3b. A food with portions: one tap logs its usual portion; the log dialog counts it any way it knows.
-  await page.click('#fchips [data-a=qf][data-id=bag]');
-  await page.waitForSelector('.toast');
-  assert.ok((await text('.toast')).includes('Baguette 1× piece · 685'), await text('.toast'));
-  await page.click('.toast [data-a=toast-edit]');
-  assert.strictEqual(await page.inputValue('#f-qu'), 'piece');
-  assert.ok((await page.locator('#f-qu option').allTextContents()).includes('slice (25 g)'));
+  // 3b. Browsing a tag; a food with a unit weight is counted in units, with − and +, or in grams.
+  await page.click('[data-a=add-food]');
+  await page.click('#ptags [data-v=bread]');
+  await page.waitForSelector('#plist [data-id=bread]');
+  assert.strictEqual(await page.locator('#plist [data-id=skyr]').count(), 0, 'only the bread');
+  await page.click('#plist [data-a=pick][data-id=bag]');
+  assert.deepStrictEqual([await page.inputValue('#f-qu'), await page.inputValue('#f-qty')], ['unit', '1']);
+  await page.click('#dlg [data-a=step][data-v="1"]');
+  assert.strictEqual(await page.inputValue('#f-qty'), '2');
+  assert.ok((await text('#f-prev')).includes('1370'), await text('#f-prev'));
   await page.selectOption('#f-qu', 'g');
-  assert.strictEqual(await page.inputValue('#f-qty'), '250', 'same amount, in grams');
-  await page.selectOption('#f-qu', 'slice');
-  assert.strictEqual(await page.inputValue('#f-qty'), '10');
-  await page.fill('#f-qty', '3');
-  assert.ok((await text('#f-prev')).includes('206'), await text('#f-prev'));
+  assert.strictEqual(await page.inputValue('#f-qty'), '500', 'same amount, in grams');
+  assert.strictEqual(await page.locator('#dlg [data-a=step]').count(), 0);
+  await page.selectOption('#f-qu', 'unit');
+  assert.strictEqual(await page.inputValue('#f-qty'), '2');
+  await page.click('#dlg [data-a=step][data-v="-1"]');
+  assert.strictEqual(await page.inputValue('#f-qty'), '1');
   assert.strictEqual(await page.locator('#dlg #f-kcal').count(), 0, 'no kcal to type when logging');
-  await shot('03b-portions');
-  await page.click('#dlg button.primary');
-  await page.waitForFunction(() => document.querySelector('.sync').textContent.includes('✓'));
-  const bagRow = db.food_log.find((x) => x.food === 'Baguette');
-  assert.deepStrictEqual([bagRow.quantity, bagRow.unit, bagRow.kcal], [3, 'slice', 205.5]);
-  assert.ok((await text('.log')).includes('3× slice'));
+  await shot('03b-units');
+  await save();
+  await synced();
+  assert.ok((await text('.toast')).includes('Baguette ×1 · 685'), await text('.toast'));
+  // The same again at the same time: one entry ×2, never two.
+  await page.click('[data-a=add-food]');
+  await page.click('#ptags [data-v=bread]');
+  await page.click('#plist [data-a=pick][data-id=bag]');
+  await save();
+  await synced();
+  assert.ok((await text('.toast')).includes('Baguette ×2 · 1370'), await text('.toast'));
+  const bags = db.food_log.filter((x) => x.food === 'Baguette');
+  assert.deepStrictEqual(bags.map((x) => [x.quantity, x.unit, x.kcal]), [[2, 'unit', 1370]]);
+  assert.ok((await text('.log')).includes('×2'));
 
-  // 4. Search finds non-pinned foods.
-  await page.fill('#food-q', 'bread');
-  await page.waitForSelector('#fchips [data-id=bread]');
-  assert.ok(await page.locator('#food-q').evaluate((i) => document.activeElement === i), 'focus kept');
-  await page.fill('#food-q', '');
+  // 4. The search covers every food, by name or tag, and offers to create what it does not find.
+  await page.click('[data-a=add-food]');
+  await page.fill('#pick-q', 'bread');
+  await page.waitForSelector('#plist [data-id=bread]');
+  assert.ok(await page.locator('#plist [data-id=bag]').count() === 1, 'found by its tag');
+  assert.ok((await text('#plist .new')).includes('New food “bread”'));
+  assert.ok(await page.locator('#ptags').evaluate((e) => e.hidden), 'the tags step aside');
+  assert.ok(await page.locator('#pick-q').evaluate((i) => document.activeElement === i), 'focus kept');
+  await page.click('#dlg [data-a=close]');
 
-  // 5. Sport: start follows now − duration until edited; kcal follow the activity's rate, with nothing to type.
-  await page.click('[data-a=qs][data-id=run]');
-  assert.strictEqual(await page.inputValue('#f-time'), '13:45');
+  // 5. Sport: start follows now − duration (on the half hour) until edited; kcal follow the rate and the intensity.
+  await page.click('[data-a=add-sport]');
+  await page.click('#plist [data-a=pick][data-id=run]');
+  assert.strictEqual(await page.inputValue('#f-time'), '13:30');
   assert.strictEqual(await page.locator('#dlg #f-kcal').count(), 0);
   await page.fill('#f-min', '30');
   assert.strictEqual(await page.inputValue('#f-time'), '14:00');
   assert.ok((await text('#f-prev')).includes('360'));
-  // The time picker: quarter hours only, by ‹ › steps or from the grid.
+  // The time picker: half hours only, by ‹ › steps or from the grid.
   await page.click('#dlg [data-a=tp-step][data-v="-1"]');
-  assert.strictEqual(await page.inputValue('#f-time'), '13:45');
+  assert.strictEqual(await page.inputValue('#f-time'), '13:30');
   await page.click('#f-time-show');
   await page.waitForSelector('#f-time-pick:not([hidden]) [data-a=tp-h]');
-  assert.strictEqual(await page.locator('#f-time-pick [data-a=tp-m]').count(), 4, ':00 :15 :30 :45 only');
+  assert.strictEqual(await page.locator('#f-time-pick [data-a=tp-m]').count(), 2, ':00 :30 only');
   await shot('03a-time-picker');
   await page.click('#f-time-pick [data-a=tp-h][data-v="13"]');
   await page.click('#f-time-pick [data-a=tp-m][data-v="0"]');
   assert.strictEqual(await page.inputValue('#f-time'), '13:00');
   assert.strictEqual(await text('#f-time-show'), '13:00');
-  assert.ok(await page.locator('#f-time-pick').evaluate((p) => p.hidden), 'grid closes once the quarter is picked');
+  assert.ok(await page.locator('#f-time-pick').evaluate((p) => p.hidden), 'grid closes once the minutes are picked');
   await page.fill('#f-min', '60');
   assert.strictEqual(await page.inputValue('#f-time'), '13:00', 'start no longer prefilled once edited');
   assert.ok((await text('#f-prev')).includes('720'));
+  await page.click('#dlg [data-a=int][data-v=high]');
+  assert.ok((await text('#f-prev')).includes('828'), 'a harder session: +15 %');
+  assert.strictEqual(await page.getAttribute('#dlg [data-a=int][data-v=high]', 'aria-pressed'), 'true');
   await shot('03-sport-dialog');
-  await page.click('#dlg button.primary');
+  await save();
   await page.waitForSelector('.sl [data-a=sport]');
-  await page.waitForFunction(() => document.querySelector('.sync').textContent.includes('✓'));
-  assert.ok(db.sport_log.some((x) => x.activity === 'Run' && x.minutes === 60 && x.kcal === 720));
+  await synced();
+  assert.ok(db.sport_log.some((x) => x.activity === 'Run' && x.minutes === 60 && x.kcal === 828 && x.intensity === 'high'));
+  assert.ok((await text('.sl')).includes('+15 %'));
 
-  // 6. Something new: a food (values per 100 g, and a portion) or an activity (kcal per hour), then logged.
-  await page.click('[data-a=new-food-log]');
+  // 6. Something new from the Add window: a food (in the tag browsed, with a unit weight) or an activity,
+  //    then its amount, then logged.
+  await page.click('[data-a=add-food]');
+  await page.click('#ptags [data-v="home cooked"]');
+  await page.fill('#pick-q', 'Office cake');
+  await page.click('#plist .new');
   assert.ok((await text('#dlg h2')).includes('then log'));
-  await page.fill('#f-name', 'Office cake');
+  assert.deepStrictEqual([await page.inputValue('#f-name'), await page.inputValue('#f-tags')], ['Office cake', 'home cooked']);
   await page.fill('#f-kcal', '410');
   await page.fill('#f-protein', '5');
-  await page.fill('#f-pn-0', 'slice');
-  await page.fill('#f-pq-0', '80');
-  await page.selectOption('#f-dqu', 'slice');
+  await page.fill('#f-ug', '80');
+  await page.selectOption('#f-dqu', 'unit');
   await page.fill('#f-dq', '1');
   await shot('06-new-food');
-  await page.click('#dlg button.primary');
-  await page.waitForFunction(() => document.querySelector('.sync').textContent.includes('✓'));
+  await save();
+  await page.waitForSelector('#dlg [data-a=step]');
+  assert.strictEqual(await page.inputValue('#f-qty'), '1', 'on to its amount');
+  await page.click('#dlg [data-a=step][data-v="1"]');
+  await save();
+  await synced();
   const cake = db.foods.find((x) => x.name === 'Office cake');
-  assert.ok(cake && cake.unit === 'g' && cake.default_portion === 'slice' && cake.kcal === 410);
-  assert.ok(db.portions.some((p) => p.food_id === cake.id && p.portion === 'slice' && p.size === 80));
+  assert.ok(cake && cake.unit === 'g' && cake.unit_g === 80 && cake.default_portion === 'unit' && cake.kcal === 410 && cake.tags === 'home cooked', JSON.stringify(cake));
   const cakeRow = db.food_log.find((x) => x.food === 'Office cake');
-  assert.deepStrictEqual([cakeRow.quantity, cakeRow.unit, cakeRow.kcal], [1, 'slice', 328]);
-  await page.click('[data-a=new-act-log]');
+  assert.deepStrictEqual([cakeRow.quantity, cakeRow.unit, cakeRow.kcal], [2, 'unit', 656]);
+  await page.click('[data-a=add-sport]');
+  await page.fill('#pick-q', 'Hike');
+  await page.click('#plist .new');
   assert.ok(!(await text('#dlg')).includes('MET'), 'only kcal per hour is asked');
-  await page.fill('#f-name', 'Hike');
+  assert.strictEqual(await page.inputValue('#f-name'), 'Hike');
   await page.fill('#f-kph', '450');
   await page.fill('#f-dmin', '120');
-  await page.click('#dlg button.primary');
-  await page.waitForFunction(() => document.querySelector('.sync').textContent.includes('✓'));
+  await save();
+  await page.waitForSelector('#dlg #f-min');
+  await save();
+  await synced();
   assert.ok(db.activities.some((a) => a.name === 'Hike' && a.kcal_per_hour === 450 && a.met === 6), 'its MET at 75 kg goes to the sheet');
   assert.ok(db.sport_log.some((x) => x.activity === 'Hike' && x.minutes === 120 && x.kcal === 900));
 
@@ -229,15 +271,20 @@ function seed() {
   await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
   assert.ok((await text('#chr')).includes('burnt'), 'readout');
   await shot('04-day-after');
+  // The screen fits the window: only the logs scroll.
+  assert.ok(await page.evaluate(() => document.scrollingElement.scrollHeight <= innerHeight + 1), 'no page scroll');
+  assert.ok(await page.locator('.pf .scroll').evaluate((e) => getComputedStyle(e).overflowY === 'auto'));
 
   // 8. Offline: the change waits, then goes when back online.
   offline = true;
-  await page.click('#fchips [data-a=qf][data-id=porridge]');
+  await page.click('[data-a=add-food]');
+  await page.click('#plist [data-a=pick][data-id=porridge]');
+  await save();
   await page.waitForFunction(() => document.querySelector('.sync').textContent.includes('unsent'));
   const n = db.food_log.length;
   offline = false;
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
-  await page.waitForFunction(() => document.querySelector('.sync').textContent.includes('✓'));
+  await synced();
   assert.strictEqual(db.food_log.length, n + 1);
 
   // 9. Month.
@@ -248,8 +295,9 @@ function seed() {
   assert.ok((await text('.title')).includes('Tue 1 Dec'));
   await shot('06-past-day');
 
-  // 10. Foods: look up on Open Food Facts, save, pin shows as a chip.
+  // 10. Foods: tags under the names; look up on Open Food Facts, tag it, save.
   await page.click('[data-a=tab][data-v=foods]');
+  assert.ok((await text('#dlist [data-id=tofu]')).includes('Proteins · Home cooked'));
   await shot('07-foods');
   await page.click('[data-a=new-food]');
   await page.fill('#f-name', 'peanut butter');
@@ -258,39 +306,53 @@ function seed() {
   await shot('08-food-lookup');
   await page.click('.offr >> nth=0');
   assert.strictEqual(await page.inputValue('#f-kcal'), '612');
+  await page.click('#f-tagchips [data-a=tag][data-v=breakfast]');
+  assert.strictEqual(await page.inputValue('#f-tags'), 'breakfast');
+  assert.strictEqual(await page.getAttribute('#f-tagchips [data-v=breakfast]', 'aria-pressed'), 'true');
   await page.fill('#f-dq', '20');
   await page.check('#f-pin');
-  await page.click('#dlg button.primary');
-  await page.waitForFunction(() => document.querySelector('.sync').textContent.includes('✓'));
+  await shot('08b-food-form');
+  await save();
+  await synced();
   const pb = db.foods.find((x) => x.name.startsWith('Peanut butter crunchy'));
-  assert.ok(pb && pb.barcode === '5000159407236' && pb.pinned === 'x');
+  assert.ok(pb && pb.barcode === '5000159407236' && pb.pinned === 'x' && pb.tags === 'breakfast', JSON.stringify(pb));
 
-  // 11. Typed barcode: unknown → prefilled from Open Food Facts, saved and logged.
+  // 11. Typed barcode: unknown → prefilled from Open Food Facts, saved, then its amount and logged.
   await page.click('[data-a=tab][data-v=day]');
   await page.click('[data-a=day-today]');
+  await page.click('[data-a=add-food]');
   await page.click('[data-a=scan-log]');
   await page.fill('#f-code', '3017624010701');
   await page.click('#dlg .scanbox ~ .fg button');
   await page.waitForSelector('#f-name');
   assert.strictEqual(await page.inputValue('#f-name'), 'Nutella (Ferrero)');
   await page.fill('#f-dq', '15');
-  await page.click('#dlg button.primary');
-  await page.waitForFunction(() => document.querySelector('.sync').textContent.includes('✓'));
+  await save();
+  await page.waitForSelector('#dlg #f-qty');
+  assert.strictEqual(await page.inputValue('#f-qty'), '15');
+  await save();
+  await synced();
   assert.ok(db.food_log.some((x) => x.food === 'Nutella (Ferrero)' && x.quantity === 15));
-  // Known barcode → logged directly.
+  // Known barcode → straight to its amount.
+  await page.click('[data-a=add-food]');
   await page.click('[data-a=scan-log]');
   await page.fill('#f-code', '3033490004521');
   await page.click('#dlg .scanbox ~ .fg button');
-  await page.waitForSelector('.toast');
-  assert.ok((await text('.toast')).includes('Skyr'));
+  await page.waitForSelector('#dlg #f-qty');
+  await save();
+  await page.waitForFunction(() => (document.querySelector('.toast') || {}).textContent?.includes('Skyr'));
 
-  // A GS1 QR code link carries the same product number: the known food is logged at once.
+  // A GS1 QR code link carries the same product number.
+  await page.click('[data-a=add-food]');
   await page.click('[data-a=scan-log]');
   await page.fill('#f-code', 'https://id.gs1.org/01/03017624010701/10/AB12');
   await page.click('#dlg .scanbox ~ .fg button');
+  await page.waitForSelector('#dlg #f-qty');
+  await save();
   await page.waitForFunction(() => (document.querySelector('.toast') || {}).textContent?.includes('Nutella'));
 
   // 11b. No barcode: paste the nutrition table that Google Lens copied (here column by column).
+  await page.click('[data-a=add-food]');
   await page.click('[data-a=scan-log]');
   await page.click('#dlg [data-a=scan-new]');
   await page.waitForSelector('#f-name');
@@ -298,22 +360,26 @@ function seed() {
   await page.click('#dlg [data-a=paste-open]');
   await page.fill('#f-paste', 'Valeurs nutritionnelles\npour 100 g\npar galette (7,5 g)\nÉnergie\nMatières grasses\ndont acides gras saturés\nGlucides\ndont sucres\nFibres\nProtéines\nSel\n1614 kJ\n381 kcal\n2,8 g\n0,6 g\n78 g\n0,5 g\n4,2 g\n8,1 g\n0,02 g');
   assert.strictEqual(await page.inputValue('#f-kcal'), '381');
-  assert.strictEqual(await page.inputValue('#f-fat'), '2.8');
-  assert.strictEqual(await page.inputValue('#f-carbs'), '78');
   assert.strictEqual(await page.inputValue('#f-fibre'), '4.2');
   assert.strictEqual(await page.inputValue('#f-protein'), '8.1');
-  assert.strictEqual(await page.inputValue('#f-pq-0'), '7.5');
+  assert.deepStrictEqual([await page.inputValue('#f-ug'), await page.inputValue('#f-dqu'), await page.inputValue('#f-dq')], ['7.5', 'unit', '1'], 'a galette is the unit');
   assert.ok((await text('#f-pmsg')).includes('Check them'), await text('#f-pmsg'));
-  const order = await page.locator('#dlg .g5 input').evaluateAll((l) => l.map((i) => i.id));
-  assert.deepStrictEqual(order, ['f-kcal', 'f-fat', 'f-carbs', 'f-fibre', 'f-protein'], 'fields in the order labels print them');
-  await page.fill('#f-pn-0', 'galette');
-  await page.selectOption('#f-dqu', 'galette');
+  const order = await page.locator('#dlg .nf input').evaluateAll((l) => l.map((i) => i.id));
+  assert.deepStrictEqual(order, ['f-kcal', 'f-fibre', 'f-protein'], 'kcal, fibre and protein only, in the order labels print them');
   await page.fill('#f-dq', '3');
   await shot('11b-paste-label');
-  await page.click('#dlg button.primary');
-  await page.waitForFunction(() => document.querySelector('.sync').textContent.includes('✓'));
+  await save();
+  await page.waitForSelector('#dlg [data-a=step]');
+  assert.strictEqual(await page.inputValue('#f-qty'), '3');
+  await save();
+  await synced();
   const gal = db.food_log.find((x) => x.food === 'Galettes de riz');
-  assert.ok(gal && gal.quantity === 3 && gal.unit === 'galette' && Math.abs(gal.kcal - 85.725) < 0.01, JSON.stringify(gal));
+  assert.ok(gal && gal.quantity === 3 && gal.unit === 'unit' && Math.abs(gal.kcal - 85.73) < 0.01, JSON.stringify(gal));
+  // Every form fits the phone's width: fields one under the other, nothing wider than the screen.
+  await page.click('[data-a=add-food]');
+  await page.click('#plist [data-a=pick][data-id=skyr]');
+  assert.ok(await page.evaluate(() => [...document.querySelectorAll('#dlg *')].every((e) => e.getBoundingClientRect().right <= innerWidth + 0.5)), 'no field wider than the screen');
+  await page.click('#dlg [data-a=close]');
 
   // 12. Settings: a typed maintenance, then the estimate from the profile; the weight moves every activity.
   await page.click('[data-a=tab][data-v=settings]');

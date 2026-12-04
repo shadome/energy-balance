@@ -353,12 +353,12 @@ fn sport_view(st: &State) -> String {
         st.data.activities.len(),
         esc(&st.act_q)
     );
-    o.push_str(r#"<div class="tbl ta"><div class="th"><span>Activity</span><span>MET</span><span>kcal/h</span><span>usual</span><span>Pin</span></div><div id="alist">"#);
+    o.push_str(r#"<div class="tbl ta"><div class="th"><span>Activity</span><span>kcal/h</span><span>usual</span><span>Pin</span></div><div id="alist">"#);
     o.push_str(&act_rows(st));
     o.push_str("</div></div>");
     w!(
         o,
-        r#"<p class="note">kcal/h is the total burnt during the activity, basal included: the day view only adds the part above your basal rate. With a MET it is MET × your weight ({} kg): change your weight in ⚙ and these follow.</p>"#,
+        r#"<p class="note">kcal/h is the total burnt during the activity, basal included: the day view only adds the part above your basal rate. It is for your weight ({} kg): change your weight in ⚙ and these follow.</p>"#,
         fmt_qty(st.data.settings.weight)
     );
     o
@@ -373,14 +373,13 @@ pub fn act_rows(st: &State) -> String {
     for a in list {
         w!(
             o,
-            r#"<div class="tr" data-a="edit-act" data-id="{0}" role="button" tabindex="0"><span class="n">{1}</span><span class="u">{6}</span><span>{2}</span><span>{3}</span><button type="button" class="pin" data-a="pin-act" data-id="{0}" aria-pressed="{4}" aria-label="Pin">{5}</button></div>"#,
+            r#"<div class="tr" data-a="edit-act" data-id="{0}" role="button" tabindex="0"><span class="n">{1}</span><span>{2}</span><span>{3}</span><button type="button" class="pin" data-a="pin-act" data-id="{0}" aria-pressed="{4}" aria-label="Pin">{5}</button></div>"#,
             esc(&a.id),
             esc(&a.name),
             kc(a.kcal_per_hour),
             minutes(a.default_min),
             a.pinned,
-            if a.pinned { "★" } else { "☆" },
-            if a.met > 0.0 { fmt_qty(a.met) } else { "–".into() }
+            if a.pinned { "★" } else { "☆" }
         );
     }
     o
@@ -414,7 +413,7 @@ fn settings_view(st: &State) -> String {
 <label class="fl w2">Asleep ÷ awake rate<input id="s-ratio" inputmode="decimal" value="{}"></label>
 {}{}
 <button class="btn primary w4">Save</button></form>
-<p class="note">Your weight also sets the kcal per hour of activities that have a MET (Sport tab). Awake {} kcal/h, asleep {} kcal/h. Days run from 04:00 to 04:00.</p></section>"#,
+<p class="note">Your weight also sets the kcal per hour of your activities (Sport tab): a new weight rescales them. Awake {} kcal/h, asleep {} kcal/h. Days run from 04:00 to 04:00.</p></section>"#,
         fmt_qty(s.weight),
         opt(s.height),
         opt(s.age),
@@ -671,17 +670,23 @@ pub fn dialog(st: &State) -> String {
             o.push_str(&dlg_head(if old.is_some() { "Activity" } else if *then_log { "New activity, then log it" } else { "New activity" }));
             w!(
                 o,
-                r#"<div class="fg"><label class="fl w4">Name<input id="f-name" value="{}"></label><label class="fl w2">Intensity · MET<input id="f-met" data-i="f-met" inputmode="decimal" value="{}"></label><label class="fl w2">Total kcal per hour<input id="f-kph" data-i="f-kph" inputmode="decimal" value="{}"></label><label class="fl w2">Usual duration<span class="iu"><input id="f-dmin" inputmode="decimal" value="{}"><i>min</i></span></label><label class="cb w2"><input type="checkbox" id="f-pin"{}>Pinned (one-tap)</label></div>"#,
+                r#"<div class="fg"><label class="fl w4">Name<input id="f-name" value="{}"></label><label class="fl w2">Total kcal per hour<input id="f-kph" inputmode="decimal" value="{}"></label><label class="fl w2">Usual duration<span class="iu"><input id="f-dmin" inputmode="decimal" value="{}"><i>min</i></span></label><label class="cb w2"><input type="checkbox" id="f-pin"{}>Pinned (one-tap)</label></div>"#,
                 esc(old.map(|a| a.name.as_str()).unwrap_or("")),
-                old.map(|a| field_num(a.met, true)).unwrap_or_default(),
                 old.map(|a| field_num(a.kcal_per_hour, false)).unwrap_or_default(),
                 field_num(old.map(|a| a.default_min).unwrap_or(60.0), false),
                 if old.map(|a| a.pinned).unwrap_or(false) { " checked" } else { "" }
             );
+            let wt = data.settings.weight;
+            let at = |met: f64| kc((met * wt).round());
             w!(
                 o,
-                r#"<p class="note">Everything burnt in an hour of it, basal included. With a MET, that is MET × your weight ({} kg, ⚙) and it follows your weight. Without one, the kcal per hour stays as typed (from a heart-rate watch, say). Some METs: walking 5 km/h 3.5, easy cycling 6.8, badminton 7, running 10 km/h 9.8.</p>"#,
-                fmt_qty(data.settings.weight)
+                r#"<p class="note">Everything burnt in an hour of it, basal included, at your weight ({} kg, ⚙): it follows when your weight changes. For a guide, at {} kg: walking 5 km/h {}, cycling at an easy pace {}, badminton {}, running 10 km/h {}.</p>"#,
+                fmt_qty(wt),
+                fmt_qty(wt),
+                at(3.5),
+                at(6.8),
+                at(7.0),
+                at(9.8)
             );
             o.push_str(&dlg_foot(old.is_some(), if *then_log { "Save and log" } else { "Save" }));
         }
@@ -810,6 +815,7 @@ mod tests {
             let h = app(&st);
             assert!(h.contains("<main"));
             assert!(!h.contains("Rice <b>"), "names are escaped");
+            assert!(!h.contains("MET"), "activities show kcal/h only");
         }
         for d in [
             Dlg::Entry { id: Some("id1".into()), food_id: "r".into() },
@@ -821,6 +827,7 @@ mod tests {
         ] {
             st.open(d);
             assert!(dialog(&st).starts_with("<form"));
+            assert!(!dialog(&st).contains("MET"));
         }
         assert!(toast(&st).contains("Undo"));
     }

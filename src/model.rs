@@ -56,6 +56,11 @@ pub fn r2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
+/// Rounds to at most three decimals (a MET worked out from a kcal per hour).
+pub fn r3(v: f64) -> f64 {
+    (v * 1000.0).round() / 1000.0
+}
+
 fn obj(v: Value) -> Row {
     match v {
         Value::Object(m) => m,
@@ -310,14 +315,14 @@ impl Food {
     }
 }
 
-/// An activity of the dictionary. `kcal_per_hour` is the total burnt, basal included.
+/// An activity of the dictionary. `kcal_per_hour` is the total burnt, basal included: the only rate shown or asked.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Activity {
     pub id: String,
     pub name: String,
     pub kcal_per_hour: f64,
-    /// Intensity as a multiple of resting energy (MET), or 0. With one, `kcal_per_hour` is MET × weight
-    /// and follows the weight set in ⚙; without, it stays as typed (from a heart-rate watch, say).
+    /// Intensity as a multiple of resting energy (MET): `kcal_per_hour` ÷ the weight it was set at, never shown.
+    /// It lets the kcal per hour follow the weight set in ⚙. 0 on a row from before (the sheet's `met` blank).
     pub met: f64,
     pub default_min: f64,
     pub pinned: bool,
@@ -342,13 +347,22 @@ impl Activity {
     pub fn to_row(&self) -> Row {
         obj(json!({
             "id": self.id, "name": self.name, "kcal_per_hour": r2(self.kcal_per_hour),
-            "met": if self.met > 0.0 { json!(r2(self.met)) } else { json!("") },
+            "met": if self.met > 0.0 { json!(r3(self.met)) } else { json!("") },
             "default_min": r2(self.default_min), "pinned": pin(self.pinned),
         }))
     }
-    /// kcal per hour at `weight` kg: MET × weight when it has a MET, else as typed.
-    pub fn rate_at(&self, weight: f64) -> f64 {
-        if self.met > 0.0 { (self.met * weight).round() } else { self.kcal_per_hour }
+    /// The MET of `kcal_per_hour` at `weight` kg.
+    pub fn met_of(kcal_per_hour: f64, weight: f64) -> f64 {
+        if weight > 0.0 { r3(kcal_per_hour / weight) } else { 0.0 }
+    }
+    /// The activity after a weight change from `from` to `to` kg: MET × the new weight. One without a MET yet gets
+    /// the MET of its rate at the old weight, so every activity follows the weight.
+    pub fn at_weight(&self, from: f64, to: f64) -> Activity {
+        let met = if self.met > 0.0 { self.met } else { Activity::met_of(self.kcal_per_hour, from) };
+        if met <= 0.0 || to <= 0.0 {
+            return self.clone();
+        }
+        Activity { kcal_per_hour: (met * to).round(), met, ..self.clone() }
     }
     pub fn kcal_for(&self, minutes: f64) -> f64 {
         self.kcal_per_hour * minutes / 60.0
@@ -835,9 +849,13 @@ mod tests {
         // Woman: 620 + 1031.25 − 200 − 161 = 1290.25; × 1.2 ≈ 1550; a typed maintenance wins.
         assert_eq!((s.estimate(), s.maintenance), (Some(1550.0), 2450.0));
         let a = Activity::from_row(&row(json!({"id":"a","name":"Run","kcal_per_hour":735,"met":9.8}))).unwrap();
-        assert_eq!((a.rate_at(70.0), a.rate_at(75.0)), (686.0, 735.0));
+        assert_eq!((a.at_weight(75.0, 70.0).kcal_per_hour, a.at_weight(70.0, 75.0).kcal_per_hour), (686.0, 735.0));
+        // A rate typed before (no MET) follows the weight too, and gets the MET of its rate.
         let w = Activity::from_row(&row(json!({"id":"w","name":"Watch","kcal_per_hour":610,"met":""}))).unwrap();
-        assert_eq!(w.rate_at(70.0), 610.0);
+        let w2 = w.at_weight(70.0, 75.0);
+        assert_eq!((w2.met, w2.kcal_per_hour), (8.714, 654.0));
+        assert_eq!(w2.to_row()["met"], json!(8.714));
+        assert_eq!(Activity::met_of(333.0, 95.0), 3.505);
     }
 
     #[test]

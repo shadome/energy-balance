@@ -25,7 +25,7 @@ A **day runs from 04:00 to 04:00**: an entry at `2026-12-04T01:30:00` belongs to
 - The usual amount of a food is `default_qty` of `default_portion` (e.g. 1 × `piece`), or `default_qty` g/ml when `default_portion` is empty.
 - In `food_log`, `unit` is `g`, `ml`, or the name of one of the food's portions (`quantity` 3, `unit` `slice`); old rows may say `pc`. `kcal…fibre` are the **totals for that quantity**, copied when the row was logged. `food_id` is the `foods` id (empty only on old one-off rows).
 - In `sport_log`, `kcal` is the **total** burnt during the session, basal included, and `start` is when it began.
-- `activities.kcal_per_hour` is also a total, basal included. When `met` is set, `kcal_per_hour` = round(`met` × `weight_kg`), and the app recalculates it when the weight changes; when `met` is empty, `kcal_per_hour` is as typed.
+- `activities.kcal_per_hour` is also a total, basal included. `met` = `kcal_per_hour` ÷ `weight_kg` (3 decimals): the app keeps it so that a new weight rescales every activity (`kcal_per_hour` = round(`met` × `weight_kg`)). **Never show a MET to the user or ask for one**: talk in kcal per hour. Whenever you write a `kcal_per_hour` (new activity or a changed rate), write its `met` with it.
 - `settings.maintenance_kcal` is a number, or `auto`: then it is the estimate from the profile (section 8).
 - The app only offers times on the quarter hour (13:00, 13:15…). Use quarter hours too: "just now" at 13:12 → `13:00:00`.
 - `pinned` is `x` or empty.
@@ -96,7 +96,7 @@ The user sends a photo of a nutrition table (and maybe of the package front).
 5. Tell the user the food is now in the app's list after its next sync.
 
 ## 6. Adding sport
-Resolve `start` and `minutes`; `kcal` always follows: `kcal_per_hour` × minutes / 60, and `activity_id` is the activity's id. If the activity is not in `activities`, create it first with its MET (from the Compendium of Physical Activities; say it is an estimate) and `kcal_per_hour` = round(MET × `weight_kg` from `settings`). If only an end ("I just ran 45 min") is known, `start` = end − duration. Confirm, then `put` into `sport_log`.
+Resolve `start` and `minutes`; `kcal` always follows: `kcal_per_hour` × minutes / 60, and `activity_id` is the activity's id. If the activity is not in `activities`, create it first: `kcal_per_hour` = round(MET × `weight_kg` from `settings`), with the MET from the Compendium of Physical Activities, and `met` = `kcal_per_hour` ÷ `weight_kg` (3 decimals). Tell the user the kcal per hour, and that it is an estimate; not the MET. If only an end ("I just ran 45 min") is known, `start` = end − duration. Confirm, then `put` into `sport_log`.
 
 ## 7. Deleting and editing
 - **Delete:** fresh READ → find the candidates → list them with id, datetime, name, quantity and kcal → if more than one could match, ask → confirm → `del`.

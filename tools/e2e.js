@@ -215,12 +215,13 @@ function seed() {
   const cakeRow = db.food_log.find((x) => x.food === 'Office cake');
   assert.deepStrictEqual([cakeRow.quantity, cakeRow.unit, cakeRow.kcal], [1, 'slice', 328]);
   await page.click('[data-a=new-act-log]');
+  assert.ok(!(await text('#dlg')).includes('MET'), 'only kcal per hour is asked');
   await page.fill('#f-name', 'Hike');
   await page.fill('#f-kph', '450');
   await page.fill('#f-dmin', '120');
   await page.click('#dlg button.primary');
   await page.waitForFunction(() => document.querySelector('.sync').textContent.includes('✓'));
-  assert.ok(db.activities.some((a) => a.name === 'Hike' && a.kcal_per_hour === 450));
+  assert.ok(db.activities.some((a) => a.name === 'Hike' && a.kcal_per_hour === 450 && a.met === 6), 'its MET at 75 kg goes to the sheet');
   assert.ok(db.sport_log.some((x) => x.activity === 'Hike' && x.minutes === 120 && x.kcal === 900));
 
   // 7. Chart crosshair.
@@ -314,7 +315,7 @@ function seed() {
   const gal = db.food_log.find((x) => x.food === 'Galettes de riz');
   assert.ok(gal && gal.quantity === 3 && gal.unit === 'galette' && Math.abs(gal.kcal - 85.725) < 0.01, JSON.stringify(gal));
 
-  // 12. Settings: a typed maintenance, then the estimate from the profile; the weight moves MET activities.
+  // 12. Settings: a typed maintenance, then the estimate from the profile; the weight moves every activity.
   await page.click('[data-a=tab][data-v=settings]');
   await page.fill('#s-maint', '2400');
   await page.click('form[data-f=settings] button.primary');
@@ -336,9 +337,14 @@ function seed() {
   await page.waitForFunction(() => document.querySelector('.sync').textContent.includes('✓'));
   const setv = (k) => db.settings.find((r) => r.key === k).value;
   assert.deepStrictEqual([setv('maintenance_kcal'), setv('weight_kg'), setv('sex'), setv('sleep_from')], ['auto', '70', 'm', '00:30']);
-  assert.strictEqual(db.activities.find((a) => a.id === 'bad').kcal_per_hour, 490, '7 MET × 70 kg');
-  assert.strictEqual(db.activities.find((a) => a.id === 'run').kcal_per_hour, 720, 'a rate without MET stays');
-  assert.ok((await text('.toast')).includes('1 activity'));
+  const act = (id) => db.activities.find((a) => a.id === id);
+  assert.strictEqual(act('bad').kcal_per_hour, 490, '7 MET × 70 kg');
+  assert.deepStrictEqual([act('run').kcal_per_hour, act('run').met], [672, 9.6], '720 kcal/h at 75 kg, now at 70 kg');
+  assert.ok((await text('.toast')).includes('5 activities'));
+  await page.click('[data-a=tab][data-v=sport]');
+  const sport = await text('main');
+  assert.ok(!sport.includes('MET') && sport.includes('672'), 'the Sport tab shows kcal per hour only');
+  await shot('12b-sport');
 
   // 13. Reload: comes back from the phone's copy.
   await page.reload();

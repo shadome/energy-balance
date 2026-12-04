@@ -213,7 +213,13 @@ impl State {
                 .table_mut(&op.table)
                 .and_then(|rows| rows.iter().find(|r| text(r, col) == op.id).cloned());
             undo.push(match old {
-                Some(r) => Op::put(&op.table, r),
+                Some(mut r) => {
+                    // A column the change fills that the old row lacked was blank: the undo blanks it again.
+                    for k in op.row.iter().flat_map(|n| n.keys()) {
+                        r.entry(k.clone()).or_insert_with(|| serde_json::Value::String(String::new()));
+                    }
+                    Op::put(&op.table, r)
+                }
                 None => Op::del(&op.table, &op.id),
             });
             self.tables.apply(&op);
@@ -341,20 +347,23 @@ impl State {
         }
     }
 
-    /// Saves ⚙ → Energy. Activities with a MET get the kcal per hour of the weight saved, with an undo.
+    /// Saves ⚙ → Energy. A new weight rescales the kcal per hour of every activity, with an undo.
     pub fn save_settings(&mut self, form: &Form) -> Result<(), String> {
         let s = settings_from_form(form, &self.data.settings)?;
+        let old_weight = self.data.settings.weight;
         let mut ops = SETTING_KEYS
             .iter()
             .filter(|k| s.value_of(k) != self.data.settings.value_of(k) || !self.tables.settings.iter().any(|r| text(r, "key") == **k))
             .map(|k| Op::put("settings", s.row(k)))
             .collect::<Vec<_>>();
         let mut moved = 0;
-        for a in &self.data.activities {
-            let r = a.rate_at(s.weight);
-            if r != a.kcal_per_hour {
-                ops.push(Op::put("activities", Activity { kcal_per_hour: r, ..a.clone() }.to_row()));
-                moved += 1;
+        if s.weight != old_weight {
+            for a in &self.data.activities {
+                let b = a.at_weight(old_weight, s.weight);
+                if b != *a {
+                    ops.push(Op::put("activities", b.to_row()));
+                    moved += 1;
+                }
             }
         }
         self.toast = None;
@@ -401,24 +410,10 @@ impl State {
     pub fn live(&mut self, form: &Form, field: &str) -> Vec<Live> {
         self.dirty.insert(field.to_string());
         let mut out = Vec::new();
-        let weight = self.data.settings.weight;
         match self.dlg.clone() {
             _ if field == "s-prof" => {
                 if let Ok(s) = settings_from_form(form, &self.data.settings) {
                     out.push(Live::Html("s-est", crate::view::estimate_note(&s)));
-                }
-            }
-            Some(Dlg::Activity { .. }) if field == "f-met" => {
-                let met = fnum(form, "f-met").unwrap_or(0.0);
-                if met > 0.0 {
-                    out.push(Live::Value("f-kph", crate::html::field_num((met * weight).round(), false)));
-                }
-            }
-            Some(Dlg::Activity { .. }) if field == "f-kph" => {
-                // A rate of your own no longer follows the weight.
-                let met = fnum(form, "f-met").unwrap_or(0.0);
-                if met > 0.0 && fnum(form, "f-kph").ok() != Some((met * weight).round()) {
-                    out.push(Live::Value("f-met", String::new()));
                 }
             }
             Some(Dlg::Sport { id, activity_id }) if field == "f-min" => {
@@ -656,14 +651,12 @@ impl State {
                 if name.is_empty() {
                     return Err("Name?".into());
                 }
-                let met = fnum(form, "f-met")?;
-                if met > 25.0 {
-                    return Err("A MET is between 1 (resting) and about 20".into());
-                }
-                let kph = if met > 0.0 { (met * self.data.settings.weight).round() } else { fnum(form, "f-kph")? };
+                // Only the kcal per hour is asked; its MET at your weight is kept so it follows the weight.
+                let kph = fnum(form, "f-kph")?;
                 if kph <= 0.0 {
-                    return Err("Kcal per hour, or a MET?".into());
+                    return Err("Kcal per hour?".into());
                 }
+                let met = Activity::met_of(kph, self.data.settings.weight);
                 let dm = fnum(form, "f-dmin")?;
                 let a = Activity {
                     id: id.clone().unwrap_or_else(|| self.new_id()),
@@ -909,27 +902,33 @@ mod tests {
     }
 
     #[test]
-    fn weight_moves_met_activities() {
+    fn weight_moves_every_activity() {
         let mut s = state();
-        // "Run" has a typed rate (700, no MET): it stays. A new activity with a MET follows the weight.
+        // Only a kcal per hour is asked; its MET at the weight (75 kg) is kept behind it.
         s.open(Dlg::Activity { id: None, then_log: false });
-        let lv = s.live(&form(&[("f-met", "8")]), "f-met");
-        assert!(lv.contains(&Live::Value("f-kph", "600".into())), "8 MET × 75 kg");
-        let lv = s.live(&form(&[("f-met", "8"), ("f-kph", "650")]), "f-kph");
-        assert!(lv.contains(&Live::Value("f-met", String::new())), "a rate of your own drops the MET");
-        s.save(&form(&[("f-name", "Cycling"), ("f-met", "8"), ("f-kph", "1"), ("f-dmin", "30")])).unwrap();
+        s.save(&form(&[("f-name", "Cycling"), ("f-kph", "600"), ("f-dmin", "30")])).unwrap();
         let bike = s.data.activities.iter().find(|a| a.name == "Cycling").unwrap().clone();
         assert_eq!((bike.met, bike.kcal_per_hour), (8.0, 600.0));
+        assert!(s.outbox.iter().any(|o| o.table == "activities" && o.row.as_ref().unwrap()["met"] == json!(8.0)), "the MET goes to the sheet");
         let base = [("s-maint", ""), ("s-from", "01:00"), ("s-to", "09:00"), ("s-ratio", "0.65"), ("s-height", "178"), ("s-age", "35"), ("s-sex", "m"), ("s-daily", "1.375")];
+        // Saving ⚙ without a new weight leaves the activities alone, "Run" (no MET yet) included.
+        let mut same = base.to_vec();
+        same.push(("s-weight", "75"));
+        s.save_settings(&form(&same)).unwrap();
+        assert_eq!(s.data.activity("run").unwrap().met, 0.0);
+        assert!(s.toast.is_none());
+        // A new weight rescales every activity: "Run" (700 kcal/h at 75 kg) gets its MET too.
         let mut v = base.to_vec();
         v.push(("s-weight", "70"));
         s.save_settings(&form(&v)).unwrap();
         assert_eq!(s.data.activity(&bike.id).unwrap().kcal_per_hour, 560.0);
-        assert_eq!(s.data.activity("run").unwrap().kcal_per_hour, 700.0);
-        assert!(s.toast.as_ref().unwrap().text.contains("1 activity"));
+        let run = s.data.activity("run").unwrap();
+        assert_eq!((run.met, run.kcal_per_hour), (9.333, 653.0));
+        assert!(s.toast.as_ref().unwrap().text.contains("2 activities"));
         assert_eq!(s.data.settings.maintenance, 2260.0, "maintenance from the profile");
         s.undo();
         assert_eq!(s.data.activity(&bike.id).unwrap().kcal_per_hour, 600.0);
+        assert_eq!((s.data.activity("run").unwrap().kcal_per_hour, s.data.activity("run").unwrap().met), (700.0, 0.0));
         assert_eq!(s.data.settings.weight, 75.0);
         let lv = s.live(&form(&v), "s-prof");
         assert!(matches!(&lv[0], Live::Html("s-est", h) if h.contains("2,260") || h.contains("2260")));
@@ -944,6 +943,7 @@ mod tests {
         s.open(Dlg::Activity { id: None, then_log: true });
         assert!(s.save(&form(&[("f-name", "Hike"), ("f-kph", ""), ("f-dmin", "120")])).is_err());
         s.save(&form(&[("f-name", "Hike"), ("f-kph", "450"), ("f-dmin", "120")])).unwrap();
+        assert_eq!(s.data.activities.iter().find(|a| a.name == "Hike").unwrap().met, 6.0, "450 kcal/h at 75 kg");
         let e = &s.data.sport_log[0];
         assert_eq!((e.activity.as_str(), e.minutes, e.kcal), ("Hike", 120.0, 900.0));
         assert_eq!(time::fmt_hm(e.start), "10:00");

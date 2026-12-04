@@ -8,6 +8,10 @@
  * Deploy → New deployment (or Manage deployments → edit → New version) → Web app,
  * Execute as: Me, Who has access: Anyone. Copy the /exec URL and the key into the app's settings.
  *
+ * Updating: paste the new version over the old one, save, then Deploy → Manage deployments → ✎ Edit →
+ * Version: New version → Deploy. The URL and the key stay the same, and the first call adds any tab or column the
+ * new version needs: no need to run setup again.
+ *
  * API (every call carries the key):
  *   GET  <url>?key=K                          → { ok, tables: { foods: [...], portions, activities, food_log, sport_log, settings } }
  *   POST <url>  body {"key":K,"ops":[...]}     → { ok, applied }
@@ -79,21 +83,23 @@ const OLD_STARTERS = [
 // Starters added since, written into a sheet whose earlier starters were just removed or upgraded.
 const ADDED_STARTERS = ['Tofu, firm', 'Chickpeas, cooked'];
 // [name, MET (total energy as a multiple of resting), usual minutes, pinned]
-// METs from the Compendium of Physical Activities (Ainsworth et al., 2011; 2024 update). kcal per hour = MET × the
-// weight in the settings tab (weight_kg, set in the app's ⚙, 75 kg until then); the app recomputes it when the weight
-// changes. They are averages for the effort named: a heart-rate watch gives better per-session figures.
+// METs from the Compendium of Physical Activities (Ainsworth et al., 2011; 2024 update). The sheet keeps both:
+// kcal_per_hour = MET × the weight in the settings tab (weight_kg, set in the app's ⚙, 75 kg until then). The app
+// shows and asks only kcal per hour, and rescales them all when the weight changes. They are averages for the effort
+// named: a heart-rate watch gives better per-session figures.
 const STARTER_ACTIVITIES = [
-  ['Badminton, training', 7, 90, 'x'],
-  ['Badminton, coaching', 4, 120, ''],
-  ['Running ~10 km/h', 9.8, 45, ''],
-  ['Cycling 16-19 km/h, easy', 6.8, 30, ''],
-  ['Cycling 19-22 km/h, moderate', 8, 30, ''],
-  ['Walking ~5 km/h', 3.5, 30, 'x'],
+  ['Badminton', 7, 90, 'x'],
+  ['Cycling ~18 km/h', 6.8, 30, 'x'], // an everyday ride, such as to work
+  ['Walking ~5 km/h', 3.5, 30, ''],
   ['Strength training', 5, 60, ''],
-  ['Swimming crawl, slow', 5.8, 45, ''],
-  ['Swimming crawl, fast', 9.8, 45, ''],
-  ['Hiking', 6, 120, ''],
-  ['Yoga / stretching', 2.5, 30, ''],
+  ['Swimming', 5.8, 45, ''],
+];
+// The first starter activities that are no longer in the list above: [name, MET, now called]. setup() renames them, or
+// removes them when "now called" is empty, as long as their kcal per hour is still MET × the weight they were made
+// with. The sport log keeps its own names and kcal.
+const OLD_ACTIVITIES = [
+  ['Badminton (training)', 7, 'Badminton'], ['Badminton (coaching)', 4, ''], ['Running ~10 km/h', 9.8, ''],
+  ['Swimming, moderate', 5.8, 'Swimming'], ['Hiking', 6, ''], ['Yoga / stretching', 2.5, ''],
 ];
 
 const SCHEMA = {
@@ -142,30 +148,16 @@ function setup() {
     Logger.log('Old log "' + name + '" renamed to "' + target + '" (' + Math.max(0, sh.getLastRow() - 1) + ' rows)');
   });
   // 2. Create the tabs, or add the columns they miss.
-  Object.keys(SCHEMA).forEach(t => {
-    const sh = ss.getSheetByName(t) || ss.insertSheet(t);
-    const have = headers_(sh);
-    const missing = SCHEMA[t].filter(c => have.indexOf(c) < 0);
-    if (missing.length) sh.getRange(1, have.length + 1, 1, missing.length).setValues([missing]);
-    const h = headers_(sh);
-    sh.setFrozenRows(1);
-    sh.getRange(1, 1, 1, h.length).setFontWeight('bold');
-    const rows = sh.getMaxRows() - 1;
-    if (rows > 0) {
-      h.forEach((c, i) => {
-        if (TEXT_COLS.indexOf(c) >= 0) sh.getRange(2, i + 1, rows, 1).setNumberFormat('@');
-      });
-    }
-  });
+  ensureSchema_(ss);
   // 3. Default settings, and the starter lists if those tabs are empty.
   const st = ss.getSheetByName('settings');
   const settings = readTable_(ss, 'settings');
   const have = settings.map(r => r.key);
   const acts = readTable_(ss, 'activities');
-  // The weight: as set, or the one the earlier starter activities were computed with (BODY_KG), or 75 kg.
+  // The weight: as set, or the one the first starter activities were computed with (BODY_KG), or 75 kg.
   const set = settings.filter(r => r.key === 'weight_kg').map(r => Number(r.value)).filter(w => w > 0)[0];
-  const weight = set || upgradeActivities_(ss, acts, 0) || 75;
-  if (set) upgradeActivities_(ss, acts, set);
+  const weight = set || starterWeight_(acts) || 75;
+  upgradeActivities_(ss, acts, weight);
   appendRows_(st, headers_(st), DEFAULT_SETTINGS.filter(kv => have.indexOf(kv[0]) < 0)
     .map(kv => ({ key: kv[0], value: kv[0] === 'weight_kg' ? String(weight) : kv[1] })));
   const foods = readTable_(ss, 'foods');
@@ -194,29 +186,89 @@ function setup() {
   Logger.log('API key: ' + props.getProperty('API_KEY'));
 }
 
+/** Creates the tabs, or adds the columns they miss (at the end), and keeps the text columns as text. */
+function ensureSchema_(ss) {
+  Object.keys(SCHEMA).forEach(t => {
+    const sh = ss.getSheetByName(t) || ss.insertSheet(t);
+    const have = headers_(sh);
+    const missing = SCHEMA[t].filter(c => have.indexOf(c) < 0);
+    if (missing.length) sh.getRange(1, have.length + 1, 1, missing.length).setValues([missing]);
+    const h = headers_(sh);
+    sh.setFrozenRows(1);
+    sh.getRange(1, 1, 1, h.length).setFontWeight('bold');
+    const rows = sh.getMaxRows() - 1;
+    if (rows > 0) {
+      h.forEach((c, i) => {
+        if (TEXT_COLS.indexOf(c) >= 0) sh.getRange(2, i + 1, rows, 1).setNumberFormat('@');
+      });
+    }
+  });
+  PropertiesService.getScriptProperties().setProperty('SCHEMA', JSON.stringify(SCHEMA));
+}
+
 /**
- * Starter activities written before the met column: the ones whose kcal per hour is still MET × the same weight
- * get their MET, so they follow the weight from now on; edited ones keep their own rate. With `weight` 0 the weight
- * is worked out from the rows (the BODY_KG they were made with). Returns the weight used, or 0 if none matched.
+ * The first call after a new version is deployed adds the tabs and columns it needs, so updating the script never
+ * needs setup. `locked`: the caller already holds the script lock.
+ */
+function schemaUpToDate_(ss, locked) {
+  const props = PropertiesService.getScriptProperties(), want = JSON.stringify(SCHEMA);
+  if (props.getProperty('SCHEMA') === want) return;
+  const lock = locked ? null : LockService.getScriptLock();
+  if (lock) lock.waitLock(25000);
+  try {
+    if (props.getProperty('SCHEMA') !== want) ensureSchema_(ss);
+  } finally {
+    if (lock) lock.releaseLock();
+  }
+}
+
+function blank_(v) { return String(v === undefined || v === null ? '' : v).trim() === ''; }
+
+/** The MET of a starter activity, current or first list, by name; 0 for any other. */
+function starterMet_(name) {
+  const n = String(name).trim();
+  const a = STARTER_ACTIVITIES.filter(s => s[0] === n)[0] || OLD_ACTIVITIES.filter(s => s[0] === n)[0];
+  return a ? a[1] : 0;
+}
+
+/** The weight that starter activities without a MET were made with (the first list's BODY_KG), or 0. */
+function starterWeight_(acts) {
+  const w = acts
+    .filter(r => blank_(r.met) && Number(r.kcal_per_hour) > 0 && starterMet_(r.name) > 0)
+    .map(r => Number(r.kcal_per_hour) / starterMet_(r.name))
+    .sort((x, y) => x - y);
+  return w.length ? Math.round(w[Math.floor(w.length / 2)]) : 0;
+}
+
+/**
+ * Activities from before the met column. The first starters still at MET × `weight` get their new name or are removed
+ * (OLD_ACTIVITIES); then every activity without a MET gets the one of its kcal per hour at `weight` (a starter's own
+ * MET when its rate is unchanged), so they all follow the weight from now on. Their kcal per hour stay as they are.
  */
 function upgradeActivities_(ss, acts, weight) {
-  const cands = acts
-    .filter(r => String(r.met === undefined ? '' : r.met).trim() === '')
-    .map(r => ({ r: r, a: STARTER_ACTIVITIES.filter(a => a[0] === String(r.name).trim())[0] }))
-    .filter(c => c.a && Number(c.r.kcal_per_hour) > 0);
-  if (!cands.length) return 0;
-  if (!weight) {
-    const w = cands.map(c => Number(c.r.kcal_per_hour) / c.a[1]).sort((x, y) => x - y);
-    weight = Math.round(w[Math.floor(w.length / 2)]);
-  }
-  const ops = cands
-    .filter(c => Math.abs(Number(c.r.kcal_per_hour) - Math.round(c.a[1] * weight)) <= 1)
-    .map(c => ({ op: 'put', table: 'activities', row: { id: c.r.id, met: c.a[1] } }));
-  if (ops.length) {
-    applyOps_(ss, ops);
-    Logger.log(ops.length + ' starter activities now follow your weight (' + weight + ' kg)');
-  }
-  return ops.length ? weight : 0;
+  const ops = [];
+  let renamed = 0, removed = 0;
+  acts.forEach(r => {
+    const kph = Number(r.kcal_per_hour);
+    if (!blank_(r.met) || !(kph > 0)) return;
+    const name = String(r.name).trim(), met = starterMet_(name);
+    const unchanged = met > 0 && Math.abs(kph - Math.round(met * weight)) <= 1;
+    const old = OLD_ACTIVITIES.filter(o => o[0] === name)[0];
+    if (old && unchanged && !old[2]) {
+      ops.push({ op: 'del', table: 'activities', id: r.id });
+      removed++;
+      return;
+    }
+    const row = { id: r.id, met: unchanged ? met : Math.round((kph / weight) * 1000) / 1000 };
+    if (old && unchanged) {
+      row.name = old[2];
+      renamed++;
+    }
+    ops.push({ op: 'put', table: 'activities', row: row });
+  });
+  if (!ops.length) return;
+  applyOps_(ss, ops);
+  Logger.log('Activities: ' + (ops.length - removed) + ' now follow your weight (' + weight + ' kg), ' + renamed + ' renamed, ' + removed + ' removed');
 }
 
 function starterFood_(f, id) {
@@ -376,6 +428,7 @@ function doGet(e) {
   try {
     if (!keyOk_(e.parameter.key)) return json_({ ok: false, error: 'bad key' });
     const ss = ss_();
+    schemaUpToDate_(ss, false);
     const tables = {};
     Object.keys(SCHEMA).forEach(t => (tables[t] = readTable_(ss, t)));
     return json_({ ok: true, tables });
@@ -390,7 +443,9 @@ function doPost(e) {
     const body = JSON.parse(e.postData.contents);
     if (!keyOk_(body.key)) return json_({ ok: false, error: 'bad key' });
     lock.waitLock(25000);
-    const applied = applyOps_(ss_(), body.ops || []);
+    const ss = ss_();
+    schemaUpToDate_(ss, true);
+    const applied = applyOps_(ss, body.ops || []);
     return json_({ ok: true, applied });
   } catch (err) {
     return json_({ ok: false, error: String(err) });

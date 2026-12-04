@@ -70,22 +70,30 @@ const starterFoods = ss.getSheetByName('foods').getLastRow() - 1;
 {
   // Starter activities carry their MET; kcal per hour = MET × 75 kg until the weight is set in the app.
   const a = ctx.doGet({ parameter: { key: props.API_KEY } }).tables.activities;
-  const run = a.find((x) => x.name === 'Running ~10 km/h');
-  assert.deepStrictEqual([run.met, run.kcal_per_hour], [9.8, 735]);
-  // A sheet whose activities were made with BODY_KG = 68 and no met column: untouched rows get their MET and the
-  // weight is kept; an edited rate stays as it is.
+  assert.deepStrictEqual(a.map((x) => x.name), ['Badminton', 'Cycling ~18 km/h', 'Walking ~5 km/h', 'Strength training', 'Swimming']);
+  const bad = a.find((x) => x.name === 'Badminton');
+  assert.deepStrictEqual([bad.met, bad.kcal_per_hour, bad.pinned], [7, 525, 'x']);
+  // A sheet set up with the first starter list, made with BODY_KG = 68 and no met column: the unchanged first starters
+  // are renamed or removed, and every activity left gets a MET (its kcal per hour ÷ 68), edited and own ones included.
   const ash = ss.getSheetByName('activities'), sset = ss.getSheetByName('settings');
-  ash.data = [['id', 'name', 'kcal_per_hour', 'default_min', 'pinned'], ['a1', 'Running ~10 km/h', 666, 45, ''], ['a2', 'Hiking', 408, 120, ''],
-    ['a3', 'Walking ~5 km/h', 238, 30, 'x'], ['a4', 'Badminton, training', 610, 90, 'x'], ['a5', 'My climbing', 500, 90, '']];
+  ash.data = [['id', 'name', 'kcal_per_hour', 'default_min', 'pinned'],
+    ['a1', 'Running ~10 km/h', 666, 45, ''], ['a2', 'Hiking', 408, 120, ''], ['a3', 'Walking ~5 km/h', 238, 30, 'x'],
+    ['a4', 'Badminton (training)', 476, 90, 'x'], ['a5', 'My climbing', 500, 90, ''], ['a6', 'Swimming, moderate', 400, 45, ''],
+    ['a7', 'Badminton (coaching)', 272, 120, '']];
   const keep = sset.data;
   sset.data = keep.filter((r) => r[0] !== 'weight_kg');
   ctx.setup();
   const t = ctx.doGet({ parameter: { key: props.API_KEY } }).tables;
-  assert.deepStrictEqual(t.activities.map((x) => [x.id, x.met]), [['a1', 9.8], ['a2', 6], ['a3', 3.5], ['a4', ''], ['a5', '']]);
+  assert.deepStrictEqual(t.activities.map((x) => [x.id, x.name, x.met, x.kcal_per_hour]), [
+    ['a3', 'Walking ~5 km/h', 3.5, 238], ['a4', 'Badminton', 7, 476], ['a5', 'My climbing', 7.353, 500],
+    ['a6', 'Swimming, moderate', 5.882, 400]]);
   assert.strictEqual(t.settings.find((x) => x.key === 'weight_kg').value, '68');
+  const before = JSON.stringify(t.activities);
+  ctx.setup(); // again: nothing changes
+  assert.strictEqual(JSON.stringify(ctx.doGet({ parameter: { key: props.API_KEY } }).tables.activities), before);
   ash.data.splice(1);
   ctx.setup();
-  assert.strictEqual(ctx.doGet({ parameter: { key: props.API_KEY } }).tables.activities.find((x) => x.name === 'Hiking').kcal_per_hour, 408, 'starters at the set weight');
+  assert.strictEqual(ctx.doGet({ parameter: { key: props.API_KEY } }).tables.activities.find((x) => x.name === 'Badminton').kcal_per_hour, 476, 'starters at the set weight');
 }
 {
   // Every starter food is per 100 g or 100 ml, with portions; no meat, no drink without calories.
@@ -136,11 +144,22 @@ const starterFoods = ss.getSheetByName('foods').getLastRow() - 1;
   assert.strictEqual(JSON.stringify(ctx.doGet({ parameter: { key: props.API_KEY } }).tables), before);
 }
 const starterActs = ss.getSheetByName('activities').getLastRow() - 1;
-assert.ok(starterFoods > 20 && starterActs > 5, 'starter lists written once');
+assert.ok(starterFoods > 20 && starterActs === 5, 'starter lists written once');
 ss.getSheetByName('foods').data.splice(1); // start the write tests from empty lists
 ss.getSheetByName('portions').data.splice(1);
 ss.getSheetByName('activities').data.splice(1);
 const K = props.API_KEY;
+{
+  // A newer version pasted over an older one (no portions tab, no met column): its first call adds them, no setup.
+  sheets.splice(sheets.indexOf(ss.getSheetByName('portions')), 1);
+  const ash = ss.getSheetByName('activities'), mi = ash.data[0].indexOf('met');
+  ash.data = ash.data.map((row) => row.filter((_, j) => j !== mi));
+  props.SCHEMA = 'an older version';
+  const t = ctx.doGet({ parameter: { key: K } }).tables;
+  assert.deepStrictEqual(t.portions, []);
+  assert.ok(ss.getSheetByName('portions') && ash.data[0].includes('met'));
+  assert.strictEqual(props.SCHEMA, JSON.stringify(vm.runInContext('SCHEMA', ctx)));
+}
 
 let r = ctx.doGet({ parameter: { key: 'nope' } });
 assert.strictEqual(r.ok, false);
@@ -175,4 +194,9 @@ assert.strictEqual(r.tables.settings.length, 5);
 assert.strictEqual(post([{ op: 'put', table: 'nope', row: { id: 'x' } }]).ok, false);
 r = post([{ op: 'put', table: 'portions', row: { id: 'p1', food_id: 'f1', food: 'Skyr', portion: '1', size: 150 } }]);
 assert.strictEqual(ctx.doGet({ parameter: { key: K } }).tables.portions[0].portion, '1', 'portion names stay text');
+// The same on a write: a put into a tab the sheet still lacks goes through.
+sheets.splice(sheets.indexOf(ss.getSheetByName('portions')), 1);
+props.SCHEMA = 'an older version';
+assert.deepStrictEqual(post([{ op: 'put', table: 'portions', row: { id: 'p2', food_id: 'f1', food: 'Skyr', portion: 'pot', size: 150 } }]), { ok: true, applied: 1 });
+assert.strictEqual(ctx.doGet({ parameter: { key: K } }).tables.portions[0].size, 150);
 console.log('Code.gs OK');

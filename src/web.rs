@@ -985,6 +985,7 @@ pub fn start() {
     }
     st.install = install_state();
     st.version = page_global("ebVersion").as_string().unwrap_or_default();
+    st.agent = win().navigator().user_agent().unwrap_or_default();
     ST.with(|s| *s.borrow_mut() = Some(st));
     render();
 

@@ -503,7 +503,7 @@ pub fn install_section(st: &State) -> String {
         Install::Asking => "Answer the browser's install dialog.",
         Install::Accepted => "Accepted: the browser is installing Energy Balance.",
         Install::Dismissed => "Not installed. The button comes back when the browser offers the install again.",
-        Install::Installed => "The browser has started the install: Energy Balance should appear with your apps within a minute. If it does not, the browser could not finish it.",
+        Install::Installed => "The browser has started the install: Energy Balance should appear with your apps within a minute, as an app of its own.",
         Install::Standalone => "You are using the installed app.",
     };
     let button = match st.install {
@@ -514,7 +514,29 @@ pub fn install_section(st: &State) -> String {
         _ => String::new(),
     };
     let version = if st.version.is_empty() { String::new() } else { format!(" Version {}.", esc(&st.version)) };
-    format!(r#"<section class="grp" id="inst"><div class="ghead"><span>App</span></div>{button}<p class="note">{msg}{version}</p></section>"#)
+    let browser = match browser_of(&st.agent) {
+        Some((name, v)) => format!(" {name} {v}{}.", if st.agent.contains("Android") { " on Android" } else { "" }),
+        None => String::new(),
+    };
+    let mut o = format!(r#"<section class="grp" id="inst"><div class="ghead"><span>App</span></div>{button}<p class="note">{msg}{version}{browser}</p>"#);
+    let chrome_android = st.agent.contains("Android") && matches!(browser_of(&st.agent), Some(("Chrome", _)));
+    if chrome_android && st.install != Install::Standalone {
+        if let Some(("Chrome", 154..=156)) = browser_of(&st.agent) {
+            o.push_str(r#"<p class="err">Chrome 154 to 156 cannot install a second app from the same site, and this site already has another app. Update Chrome in the Play Store (157 or later), then install again.</p>"#);
+        }
+        o.push_str(r#"<p class="note">If installing only leaves a shortcut on the home screen, Chrome could not build the app. Chrome has the app built and installed through Google Play, so it fails while Play cannot install updates. Update Google Play Store, Google Play services and Chrome, delete the shortcut, then install again.</p>"#);
+    }
+    o.push_str("</section>");
+    o
+}
+
+/// The browser and its main version, read from its user-agent string. Browsers built on Chrome name themselves
+/// before the Chrome they carry, so they are looked for first.
+pub fn browser_of(agent: &str) -> Option<(&'static str, u32)> {
+    let version = |key: &str| agent.split(key).nth(1)?.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok();
+    [("SamsungBrowser/", "Samsung Internet"), ("EdgA/", "Edge"), ("OPR/", "Opera"), ("Firefox/", "Firefox"), ("Chrome/", "Chrome")]
+        .into_iter()
+        .find_map(|(key, name)| Some((name, version(key)?)))
 }
 
 // ---------------------------------------------------------------- Toast
@@ -924,6 +946,23 @@ mod tests {
                 None => assert!(!h.contains(r#"data-a="install""#), "{i:?}"),
             }
         }
+        // The browser is named, and Chrome on Android gets the advice for an install that ends as a shortcut.
+        let android = |v: u32| format!("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{v}.0.0.0 Mobile Safari/537.36");
+        st.install = Install::Offered;
+        st.agent = android(155);
+        let h = install_section(&st);
+        assert!(h.contains("Chrome 155 on Android.") && h.contains("Chrome 154 to 156") && h.contains("Google Play"));
+        st.agent = android(158);
+        let h = install_section(&st);
+        assert!(h.contains("Chrome 158 on Android.") && !h.contains("Chrome 154 to 156") && h.contains("Google Play"));
+        st.install = Install::Standalone;
+        assert!(!install_section(&st).contains("Google Play"), "nothing to fix in the installed app");
+        st.agent = "Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/27.0 Chrome/125.0.0.0 Mobile Safari/537.36".into();
+        st.install = Install::Offered;
+        let h = install_section(&st);
+        assert!(h.contains("Samsung Internet 27 on Android.") && !h.contains("Google Play"));
+        assert_eq!(browser_of("Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"), Some(("Firefox", 140)));
+        assert_eq!(browser_of(""), None);
         for d in [
             Dlg::Entry { id: Some("id1".into()), food_id: "r".into() },
             Dlg::Sport { id: None, activity_id: "a".into() },

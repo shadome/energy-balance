@@ -115,6 +115,8 @@ pub struct State {
     pub install: Install,
     /// The build's version, shown in Settings.
     pub version: String,
+    /// The browser's user-agent string, to name the browser in Settings, App.
+    pub agent: String,
     idgen: Box<dyn FnMut() -> String>,
 }
 
@@ -204,6 +206,7 @@ impl State {
             off_msg: String::new(),
             install: Install::Waiting,
             version: String::new(),
+            agent: String::new(),
             idgen,
         }
     }

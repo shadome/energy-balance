@@ -39,6 +39,11 @@ const TEXT_COLS = ['id', 'datetime', 'start', 'food_id', 'activity_id', 'barcode
 
 function idCol_(table) { return table === 'settings' ? 'key' : 'id'; }
 
+/** Sets a number format unless Sheets refuses it: a column typed by a table (Format → Convert to table) has its own. */
+function tryFormat_(range, f) {
+  try { range.setNumberFormat(f); } catch (_) {}
+}
+
 function ss_() {
   const id = PropertiesService.getScriptProperties().getProperty('SHEET_ID') || SHEET_ID;
   return id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
@@ -69,11 +74,11 @@ function ensureSchema_(ss) {
     if (missing.length) sh.getRange(1, have.length + 1, 1, missing.length).setValues([missing]);
     const h = headers_(sh);
     sh.setFrozenRows(1);
-    sh.getRange(1, 1, 1, h.length).setFontWeight('bold');
+    try { sh.getRange(1, 1, 1, h.length).setFontWeight('bold'); } catch (_) {}
     const rows = sh.getMaxRows() - 1;
     if (rows > 0) {
       h.forEach((c, i) => {
-        if (TEXT_COLS.indexOf(c) >= 0) sh.getRange(2, i + 1, rows, 1).setNumberFormat('@');
+        if (TEXT_COLS.indexOf(c) >= 0) tryFormat_(sh.getRange(2, i + 1, rows, 1), '@');
       });
     }
   });
@@ -121,7 +126,9 @@ function readTable_(ss, t) {
     h.forEach((c, i) => { if (c) o[c] = cellOut_(row[i], tz); });
     if (idc >= 0 && String(o[h[idc]]).trim() === '' && t !== 'settings') {
       const id = Utilities.getUuid();
-      sh.getRange(r + 2, idc + 1).setNumberFormat('@').setValue(id);
+      const cell = sh.getRange(r + 2, idc + 1);
+      tryFormat_(cell, '@');
+      cell.setValue(id);
       o[h[idc]] = id;
     }
     out.push(o);
@@ -133,7 +140,12 @@ function appendRow_(sh, h, obj) {
   const r = sh.getLastRow() + 1;
   const range = sh.getRange(r, 1, 1, h.length);
   const base = r > 2 ? sh.getRange(r - 1, 1, 1, h.length).getNumberFormats()[0] : h.map(() => 'General');
-  range.setNumberFormats([h.map((c, i) => (TEXT_COLS.indexOf(c) >= 0 ? '@' : base[i]))]);
+  const fmt = h.map((c, i) => (TEXT_COLS.indexOf(c) >= 0 ? '@' : base[i]));
+  try {
+    range.setNumberFormats([fmt]);
+  } catch (_) {
+    fmt.forEach((f, i) => tryFormat_(sh.getRange(r, i + 1), f)); // a table's typed columns refuse it: the others one by one
+  }
   range.setValues([h.map(c => (c in obj ? obj[c] : ''))]);
 }
 

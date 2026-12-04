@@ -7,12 +7,14 @@ const assert = require('assert');
 
 class Range {
   constructor(sh, r, c, nr, nc) { Object.assign(this, { sh, r, c, nr, nc }); }
+  // Like a Sheets table: its typed columns refuse number formats.
+  typed() { for (let j = 0; j < this.nc; j++) if (this.sh.typed.has(this.c + j - 1)) throw new Error('Exception: typed column'); }
   cells(f) { const o = []; for (let i = 0; i < this.nr; i++) { const row = []; for (let j = 0; j < this.nc; j++) row.push(f(this.r + i - 1, this.c + j - 1)); o.push(row); } return o; }
   getValues() { return this.cells((i, j) => { const v = (this.sh.data[i] || [])[j]; return v === undefined ? '' : v; }); }
   getFormulas() { return this.cells(() => ''); }
   getNumberFormats() { return this.cells((i, j) => this.sh.fmt[`${i},${j}`] || 'General'); }
-  setNumberFormats(f) { f.forEach((row, i) => row.forEach((x, j) => { this.sh.fmt[`${this.r + i - 1},${this.c + j - 1}`] = x; })); return this; }
-  setNumberFormat(x) { for (let i = 0; i < this.nr; i++) for (let j = 0; j < this.nc; j++) this.sh.fmt[`${this.r + i - 1},${this.c + j - 1}`] = x; return this; }
+  setNumberFormats(f) { this.typed(); f.forEach((row, i) => row.forEach((x, j) => { this.sh.fmt[`${this.r + i - 1},${this.c + j - 1}`] = x; })); return this; }
+  setNumberFormat(x) { this.typed(); for (let i = 0; i < this.nr; i++) for (let j = 0; j < this.nc; j++) this.sh.fmt[`${this.r + i - 1},${this.c + j - 1}`] = x; return this; }
   setValues(v) {
     v.forEach((row, i) => row.forEach((x, j) => {
       const ri = this.r + i - 1, cj = this.c + j - 1;
@@ -27,7 +29,7 @@ class Range {
   setFontWeight() { return this; }
 }
 class Sheet {
-  constructor(name, data) { this.name = name; this.data = data || []; this.fmt = {}; }
+  constructor(name, data) { this.name = name; this.data = data || []; this.fmt = {}; this.typed = new Set(); }
   getName() { return this.name; }
   setName(n) { this.name = n; }
   getLastRow() { let n = 0; this.data.forEach((r, i) => { if (r.some((v) => v !== '' && v !== undefined)) n = i + 1; }); return n; }
@@ -119,4 +121,22 @@ sheets.splice(sheets.indexOf(ss.getSheetByName('portions')), 1);
 props.SCHEMA = 'an older version';
 assert.deepStrictEqual(post([{ op: 'put', table: 'portions', row: { id: 'p2', food_id: 'f1', food: 'Skyr', portion: 'pot', size: 150 } }]), { ok: true, applied: 1 });
 assert.strictEqual(ctx.doGet({ parameter: { key: K } }).tables.portions[0].size, 150);
+{
+  // Tabs turned into Sheets tables (typed columns): the new version's first call, reads and writes all go through.
+  const fsh = ss.getSheetByName('foods'), ash = ss.getSheetByName('activities');
+  fsh.typed = new Set([0, 1, 3, 10]);
+  ash.typed = new Set([0, 2]);
+  props.SCHEMA = 'an older version';
+  assert.strictEqual(ctx.doGet({ parameter: { key: K } }).ok, true);
+  assert.strictEqual(props.SCHEMA, JSON.stringify(vm.runInContext('SCHEMA', ctx)));
+  assert.deepStrictEqual(post([
+    { op: 'put', table: 'foods', row: { id: 'f2', name: 'Tofu', unit: 'g', kcal: 120, barcode: '0123' } },
+    { op: 'put', table: 'activities', row: { id: 'a1', name: 'Badminton', kcal_per_hour: 665, met: 7 } },
+  ]), { ok: true, applied: 2 });
+  fsh.data.push(['', 'Typed by hand', 'g', 50]);
+  const t = ctx.doGet({ parameter: { key: K } }).tables;
+  assert.strictEqual(t.foods.find((f) => f.id === 'f2').barcode, '0123', 'untyped text columns still keep text');
+  assert.ok(t.foods.find((f) => f.name === 'Typed by hand').id.length > 10);
+  assert.strictEqual(t.activities[0].met, 7);
+}
 console.log('Code.gs OK');

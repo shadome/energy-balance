@@ -361,9 +361,9 @@ function seed() {
   assert.strictEqual(await page.evaluate(() => window.prompted), 1);
   assert.ok((await text('#inst')).includes('install dialog'));
   await page.evaluate(() => window.answer({ outcome: 'accepted', platform: 'web' }));
-  await page.waitForFunction(() => document.querySelector('#inst').textContent.includes('Installing'));
+  await page.waitForFunction(() => document.querySelector('#inst').textContent.includes('is installing'));
   await page.evaluate(() => dispatchEvent(new Event('appinstalled')));
-  await page.waitForFunction(() => document.querySelector('#inst').textContent.includes('Installed'));
+  await page.waitForFunction(() => document.querySelector('#inst').textContent.includes('started the install'));
   assert.strictEqual(await page.$('#inst button'), null);
   assert.strictEqual(await page.inputValue('#s-height'), '191', 'a half-typed field survives');
   await shot('12c-install');

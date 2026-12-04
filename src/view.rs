@@ -452,12 +452,12 @@ fn settings_view(st: &State) -> String {
 pub fn install_section(st: &State) -> String {
     let msg = match st.install {
         Install::Unsupported => "This browser does not offer installs from the page. On an iPhone: Share, then Add to Home Screen.",
-        Install::Waiting => "The browser has not offered to install this page yet. It does once the page passes its install checks, sometimes only after you have used it for a little while. If the button stays off, the browser does not find the page installable.",
+        Install::Waiting => "The browser has not offered to install this page yet. It does once the page passes its install checks, sometimes only after you have used it for a little while. If the button stays off, either the app is already installed or the browser does not find the page installable.",
         Install::Offered => "The browser can install Energy Balance as an app on this device.",
         Install::Asking => "Answer the browser's install dialog.",
-        Install::Accepted => "Installing: Energy Balance will appear with your apps.",
+        Install::Accepted => "Accepted: the browser is installing Energy Balance.",
         Install::Dismissed => "Not installed. The button comes back when the browser offers the install again.",
-        Install::Installed => "Installed: open Energy Balance from your apps.",
+        Install::Installed => "The browser has started the install: Energy Balance should appear with your apps within a minute. If it does not, the browser could not finish it.",
         Install::Standalone => "You are using the installed app.",
     };
     let button = match st.install {

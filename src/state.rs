@@ -77,7 +77,7 @@ pub enum Install {
     Accepted,
     /// Closed without installing.
     Dismissed,
-    /// The browser reported it installed.
+    /// The browser reported the install (on Android, when it starts, not when it is done).
     Installed,
     /// This is the installed app.
     Standalone,

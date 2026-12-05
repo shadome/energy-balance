@@ -1,6 +1,6 @@
 // Energy Balance service worker: keeps the app on the phone so it opens offline.
 // Calls to the Google Sheet and to Open Food Facts are never cached.
-const CACHE = 'energy-balance-eb288471c3';
+const CACHE = 'energy-balance-b411969133';
 const ASSETS = ["./","./index.html","./manifest.webmanifest","./style.css","./fonts/barlow-semi-condensed-500.woff2","./fonts/barlow-semi-condensed-600.woff2","./fonts/barlow-semi-condensed-700.woff2","./fonts/big-shoulders-display.woff2","./icons/apple-touch-icon.png","./icons/favicon-32.png","./icons/icon-192.png","./icons/icon-512.png","./icons/icon-maskable-192.png","./icons/icon-maskable-512.png","./pkg/energy_balance.js","./pkg/energy_balance_bg.wasm"];
 
 self.addEventListener('install', (e) => {

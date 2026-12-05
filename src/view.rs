@@ -490,7 +490,7 @@ fn settings_view(st: &State) -> String {
         if st.outbox.is_empty() || st.busy { " disabled" } else { "" }
     );
     o.push_str(&install_section(st));
-    o.push_str(r#"<p class="note">Energy Balance · your data lives in your Google Sheet; this phone keeps a copy so the app works offline. Product lookups: Open Food Facts (ODbL).</p>"#);
+    o.push_str(r#"<p class="note">Shad Energy Balance · your data lives in your Google Sheet; this phone keeps a copy so the app works offline. Product lookups: Open Food Facts (ODbL).</p>"#);
     o
 }
 
@@ -499,11 +499,11 @@ pub fn install_section(st: &State) -> String {
     let msg = match st.install {
         Install::Unsupported => "This browser does not offer installs from the page. On an iPhone: Share, then Add to Home Screen.",
         Install::Waiting => "The browser has not offered to install this page yet. It does once the page passes its install checks, sometimes only after you have used it for a little while. If the button stays off, either the app is already installed or the browser does not find the page installable.",
-        Install::Offered => "The browser can install Energy Balance as an app on this device.",
+        Install::Offered => "The browser can install Shad Energy Balance as an app on this device.",
         Install::Asking => "Answer the browser's install dialog.",
-        Install::Accepted => "Accepted: the browser is installing Energy Balance.",
+        Install::Accepted => "Accepted: the browser is installing Shad Energy Balance.",
         Install::Dismissed => "Not installed. The button comes back when the browser offers the install again.",
-        Install::Installed => "The browser has started the install: Energy Balance should appear with your apps within a minute, as an app of its own.",
+        Install::Installed => "The browser has started the install: it should appear with your apps within a minute, as Shad Energy.",
         Install::Standalone => "You are using the installed app.",
     };
     let button = match st.install {

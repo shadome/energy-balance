@@ -1,6 +1,6 @@
 //! The day chart: cumulative kcal burnt (basal + sport) and eaten over the awake hours (wake-up → bedtime),
 //! as inline SVG. Burnt starts at what the night burnt; it is solid up to now and dashed where it is
-//! projected. Eaten rises over the half hour after each food, the time it takes to feel full.
+//! projected. Eaten is drawn rising over the half hour after each food, the time it takes to feel full.
 
 use crate::energy;
 use crate::html::kc;
@@ -66,6 +66,66 @@ fn path(pts: &[(i64, f64)], len: i64, ymax: f64) -> String {
     d
 }
 
+/// How long the eaten curve takes to rise by a food: about the time from eating to feeling full.
+const RISE_MIN: i64 = 30;
+
+/// The steps of the eaten series (`energy::eaten_series`, a step curve): (minute, kcal added there).
+fn rises(steps: &[(i64, f64)]) -> Vec<(i64, f64)> {
+    steps.windows(2).filter(|w| w[0].0 == w[1].0 && w[1].1 > w[0].1).map(|w| (w[0].0, w[1].1 - w[0].1)).collect()
+}
+
+/// Where a step at minute `x` is drawn rising: over RISE_MIN minutes, ending at bedtime at the latest. On the
+/// left edge (food before wake-up) and the right edge (food after bedtime) it stays a step.
+fn rise_span(x: i64, len: i64) -> (i64, i64) {
+    if x <= 0 {
+        (x, x)
+    } else {
+        (x, (x + RISE_MIN).min(len))
+    }
+}
+
+/// The part of a step drawn at minute `x`: none before it, then a smooth S (slow, faster, slow), then all of it.
+fn rise_share((a, b): (i64, i64), x: i64) -> f64 {
+    if x >= b {
+        1.0
+    } else if x <= a {
+        0.0
+    } else {
+        let u = (x - a) as f64 / (b - a) as f64;
+        u * u * (3.0 - 2.0 * u)
+    }
+}
+
+/// Height of the drawn eaten curve at minute `x`.
+fn eaten_y(rises: &[(i64, f64)], len: i64, x: i64) -> f64 {
+    rises.iter().map(|&(at, k)| k * rise_share(rise_span(at, len), x)).sum()
+}
+
+/// The eaten curve as drawn: the step curve with each step turned into a rise, sampled every 5 minutes. It runs
+/// on past its end (now, for today) until the last rise is complete, so it still ends on the day's total.
+fn smooth(steps: &[(i64, f64)], len: i64) -> Pts {
+    let rs = rises(steps);
+    let end = rs.iter().map(|&(x, _)| rise_span(x, len).1).fold(steps.last().map(|p| p.0).unwrap_or(0), i64::max);
+    let mut xs = vec![0, end];
+    for &(x, _) in &rs {
+        let (a, b) = rise_span(x, len);
+        xs.extend((0..=6).map(|k| a + (b - a) * k / 6));
+    }
+    xs.sort_unstable();
+    xs.dedup();
+    let mut pts = Vec::new();
+    for x in xs {
+        let v = eaten_y(&rs, len, x);
+        // The steps kept on the edges: from the value before them to the one after.
+        let jump: f64 = rs.iter().filter(|&&(at, _)| rise_span(at, len) == (x, x)).map(|r| r.1).sum();
+        if jump > 0.0 {
+            pts.push((x, v - jump));
+        }
+        pts.push((x, v));
+    }
+    pts
+}
+
 struct Series {
     from: Min,
     len: i64,
@@ -84,19 +144,20 @@ fn series(data: &Data, day: i64, now: Min) -> Series {
     let sports = energy::sports_in(data, day);
     let burnt = energy::burnt_series(&data.settings, day, &sports, now_x.map(|x| from + x));
     let entries: Vec<&FoodEntry> = data.food_entries(day).collect();
-    let eaten = energy::eaten_series(from, len, &entries, now_x.unwrap_or(len));
+    let eaten = smooth(&energy::eaten_series(from, len, &entries, now_x.unwrap_or(len)), len);
     let top = burnt.last().map(|p| p.1).unwrap_or(0.0).max(eaten.last().map(|p| p.1).unwrap_or(0.0));
     let (ymax, step) = scale(top);
     Series { from, len, burnt, eaten, now_x, future: day > today_day, ymax, step }
 }
 
-/// The values under a given minute since wake-up: (burnt, eaten), as the curves show them.
+/// The values under a given minute since wake-up, as the curves are drawn: (burnt, eaten).
 pub fn values_at(data: &Data, day: i64, x: i64) -> (f64, f64) {
     let (from, len) = frame(data, day);
     let sports = energy::sports_in(data, day);
     let burnt = energy::burnt_until(&data.settings, day, &sports, from + x);
     let entries: Vec<&FoodEntry> = data.food_entries(day).collect();
-    (burnt, energy::eaten_at(&entries, from + len, from + x))
+    let eaten = eaten_y(&rises(&energy::eaten_series(from, len, &entries, len)), len, x);
+    (burnt, eaten)
 }
 
 /// Crosshair geometry for minute `x`: (svg x, burnt y, eaten y).
@@ -227,5 +288,27 @@ mod tests {
         let hours: Vec<&str> = svg.split(r#"text-anchor="#).skip(1).filter_map(|s| s.split('>').nth(1)).map(|s| s.trim_end_matches("</text")).filter(|s| s.len() == 2).collect();
         assert_eq!(hours, vec!["09", "12", "15", "18", "21", "00"]);
         assert_eq!(frame(&data, day).1, 960);
+    }
+
+    #[test]
+    fn eaten_drawn_rising() {
+        // Steps as energy::eaten_series gives them: 400 before wake-up, 700 at +4 h, 50 ten minutes before
+        // bedtime, 50 after bedtime.
+        let steps = vec![(0, 0.0), (0, 400.0), (240, 400.0), (240, 1100.0), (950, 1100.0), (950, 1150.0), (960, 1150.0), (960, 1200.0), (960, 1200.0)];
+        let pts = smooth(&steps, 960);
+        assert_eq!(&pts[..2], &[(0, 0.0), (0, 400.0)], "a step on the left edge");
+        assert!(pts.contains(&(240, 400.0)) && pts.contains(&(255, 750.0)) && pts.contains(&(270, 1100.0)), "half of it halfway");
+        let rs = rises(&steps);
+        assert!(eaten_y(&rs, 960, 247) < 400.0 + 700.0 * 0.25, "slow at first");
+        assert!(approx(eaten_y(&rs, 960, 955), 1125.0), "the late snack rises until bedtime");
+        assert_eq!(&pts[pts.len() - 2..], &[(960, 1150.0), (960, 1200.0)], "a step on the right edge");
+        assert!(pts.windows(2).all(|w| w[0].0 <= w[1].0 && w[0].1 <= w[1].1), "never goes down");
+        // Today at +250 min: the curve runs on to +270, where the food is all drawn.
+        let pts = smooth(&[(0, 0.0), (240, 0.0), (240, 700.0), (250, 700.0)], 960);
+        assert_eq!(pts.last(), Some(&(270, 700.0)));
+    }
+
+    fn approx(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-6
     }
 }

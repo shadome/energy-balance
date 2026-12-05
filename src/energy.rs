@@ -145,58 +145,21 @@ pub fn burnt_series(s: &Settings, day: i64, sports: &[&SportEntry], now: Option<
     xs.into_iter().map(|x| (x, burnt_until(s, day, sports, ds + x))).collect()
 }
 
-/// How long food takes to count in full on the chart: about the time from eating to feeling full.
-pub const MEAL_MIN: i64 = 30;
-
-/// When an entry counts on the chart, (start, end): it rises over MEAL_MIN minutes from the time it was
-/// eaten, and is complete at bedtime `to` at the latest; food eaten after bedtime counts at bedtime.
-fn meal_span(at: Min, to: Min) -> (Min, Min) {
-    let a = at.min(to);
-    (a, (a + MEAL_MIN).min(to))
-}
-
-/// The share of an entry counted at `t`: none before it, then a smooth S (slow, faster, slow), then all of it.
-fn meal_share((a, b): (Min, Min), t: Min) -> f64 {
-    if t >= b {
-        1.0
-    } else if t <= a {
-        0.0
-    } else {
-        let u = (t - a) as f64 / (b - a) as f64;
-        u * u * (3.0 - 2.0 * u)
-    }
-}
-
-/// Eaten kcal counted at `t` on the chart of the awake window ending at bedtime `to`.
-pub fn eaten_at(entries: &[&FoodEntry], to: Min, t: Min) -> f64 {
-    entries.iter().map(|e| e.n.kcal * meal_share(meal_span(e.at, to), t)).sum()
-}
-
-/// Cumulative eaten kcal over `len` minutes from `from` (the awake window), as (minutes since `from`, kcal)
-/// from 0 to `end`, or further while the last food is still rising. Each entry rises over MEAL_MIN minutes,
-/// sampled every 5; food eaten before wake-up has risen (or started to) by then.
+/// Cumulative eaten kcal as a step curve over `len` minutes from `from` (the awake window), as
+/// (minutes since `from`, kcal) from 0 to `end`. Food eaten outside the window sits on its edges.
 pub fn eaten_series(from: Min, len: i64, entries: &[&FoodEntry], end: i64) -> Vec<(i64, f64)> {
-    let to = from + len;
-    let spans: Vec<(Min, Min)> = entries.iter().map(|e| meal_span(e.at, to)).collect();
-    let end = spans.iter().map(|s| s.1 - from).fold(end, i64::max).clamp(0, len);
-    let mut xs = vec![0, end];
-    for &(a, b) in &spans {
-        xs.extend((0..=6).map(|k| a - from + (b - a) * k / 6));
+    let mut pts = vec![(0, 0.0)];
+    let mut total = 0.0;
+    let mut es: Vec<&&FoodEntry> = entries.iter().collect();
+    es.sort_by_key(|e| e.at);
+    for e in es {
+        let x = (e.at - from).clamp(0, len);
+        pts.push((x, total));
+        total += e.n.kcal;
+        pts.push((x, total));
     }
-    xs.retain(|x| (0..=end).contains(x));
-    xs.sort_unstable();
-    xs.dedup();
-    let mut pts = Vec::new();
-    for x in xs {
-        let t = from + x;
-        let v = eaten_at(entries, to, t);
-        // Food eaten at bedtime or after counts at once: a step there.
-        let step: f64 = entries.iter().zip(&spans).filter(|(_, s)| s.0 == t && s.1 == t).map(|(e, _)| e.n.kcal).sum();
-        if step > 0.0 {
-            pts.push((x, v - step));
-        }
-        pts.push((x, v));
-    }
+    let last = pts.last().map(|p| p.0).unwrap_or(0);
+    pts.push((end.max(last), total));
     pts
 }
 
@@ -259,7 +222,7 @@ mod tests {
     }
 
     #[test]
-    fn day_summary_and_eaten_curve() {
+    fn day_summary_and_eaten_steps() {
         let mut data = Data::default();
         let day = time::parse_date("2026-12-01").unwrap();
         for (at, kcal) in [("2026-12-01T08:00:00", 400.0), ("2026-12-01T13:00:00", 700.0), ("2026-12-02T02:00:00", 100.0)] {
@@ -281,22 +244,11 @@ mod tests {
         let entries: Vec<&FoodEntry> = data.food_entries(day).collect();
         let (from, to) = awake_window(&data.settings, day);
         let pts = eaten_series(from, to - from, &entries, 720);
-        // 08:00 is before wake-up (09:00): it has risen by then. 02:00 the next night is after bedtime: a step at the right edge.
-        assert_eq!(pts.first(), Some(&(0, 400.0)));
-        let n = pts.len();
-        assert_eq!(pts[n - 2], (960, 1100.0));
+        assert_eq!(pts.first(), Some(&(0, 0.0)));
+        // 08:00 is before wake-up (09:00): on the left edge. 02:00 the next night is after bedtime: on the right edge.
+        assert_eq!(pts[1], (0, 0.0));
+        assert_eq!(pts[2], (0, 400.0));
         assert_eq!(pts.last(), Some(&(960, 1200.0)));
-        // 13:00 rises until 13:30, along an S: a quarter of the way in, under a quarter counted; halfway, half.
-        let at = |hm: &str| eaten_at(&entries, to, parse_dt(&format!("2026-12-01T{hm}:00")).unwrap());
-        assert!(approx(at("13:00"), 400.0) && approx(at("13:15"), 750.0) && approx(at("13:30"), 1100.0));
-        assert!(at("13:07") < 400.0 + 700.0 * 0.25);
-        assert!(pts.contains(&(4 * 60 + 15, 750.0)), "sampled every 5 minutes");
-        assert!(pts.windows(2).all(|w| w[0].0 <= w[1].0 && w[0].1 <= w[1].1), "never goes down");
-        // Today at 13:10: the curve goes on to 13:30, where the meal is all counted.
-        let pts = eaten_series(from, to - from, &entries[..2], 250);
-        assert_eq!(pts.last(), Some(&(270, 1100.0)));
-        // Ten minutes before bedtime: complete at bedtime.
-        assert!(approx(eaten_at(&entries, to, to), 1200.0));
         assert!(summarize(&data, day - 1, now).is_empty());
     }
 }

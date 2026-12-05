@@ -98,11 +98,10 @@ pub struct State {
     pub busy: bool,
     pub error: Option<String>,
     pub last_sync: Option<Min>,
-    /// What is typed in the Add window.
-    pub pick_q: String,
-    /// The tag browsed in the Add food window: FAVOURITES, UNTAGGED or one of the foods' tags.
-    pub pick_tag: String,
-    pub dict_q: String,
+    /// The Add window's search, and the tag it browses in Add food.
+    pub pick: Browse,
+    /// The Foods tab's: the same list as Add food, a tap opens the food's form. Kept while you switch tabs.
+    pub foods_tab: Browse,
     pub act_q: String,
     pub toast: Option<Toast>,
     pub dlg: Option<Dlg>,
@@ -192,9 +191,8 @@ impl State {
             busy: false,
             error: None,
             last_sync: None,
-            pick_q: String::new(),
-            pick_tag: String::new(),
-            dict_q: String::new(),
+            pick: Browse::default(),
+            foods_tab: Browse::default(),
             act_q: String::new(),
             toast: None,
             dlg: None,
@@ -373,13 +371,6 @@ impl State {
 
     // ---------- Dictionary ----------
 
-    pub fn toggle_pin_food(&mut self, id: &str) {
-        if let Some(mut f) = self.data.food(id).cloned() {
-            f.pinned = !f.pinned;
-            self.commit(vec![Op::put("foods", f.to_row())]);
-        }
-    }
-
     pub fn toggle_pin_activity(&mut self, id: &str) {
         if let Some(mut a) = self.data.activity(id).cloned() {
             a.pinned = !a.pinned;
@@ -424,8 +415,7 @@ impl State {
         self.off.clear();
         self.off_msg.clear();
         if let Dlg::Add { .. } = d {
-            self.pick_q.clear();
-            self.pick_tag = FAVOURITES.into();
+            self.pick = Browse::default();
         }
         if let Dlg::Sport { id: Some(_), .. } = d {
             // An existing session keeps its times as they are.
@@ -443,13 +433,34 @@ impl State {
         self.dlg = None;
         self.dirty.clear();
         self.off.clear();
-        self.pick_q.clear();
+        self.pick.q.clear();
     }
 
-    /// What the Add window lists under its search: the matches, best first (names that start with the
-    /// words typed before the others).
-    pub fn pick_matches(&self, sport: bool) -> Vec<(String, String)> {
-        let q = self.pick_q.trim().to_lowercase();
+    /// Whether the food list on screen is the Add window's (a tap logs) or the Foods tab's (a tap edits).
+    pub fn logging(&self) -> bool {
+        matches!(self.dlg, Some(Dlg::Add { .. }))
+    }
+
+    pub fn browse(&self, log: bool) -> &Browse {
+        if log {
+            &self.pick
+        } else {
+            &self.foods_tab
+        }
+    }
+
+    pub fn browse_mut(&mut self, log: bool) -> &mut Browse {
+        if log {
+            &mut self.pick
+        } else {
+            &mut self.foods_tab
+        }
+    }
+
+    /// What a list shows under its search (the Add window's, or the Foods tab's when not `log`): the matches,
+    /// best first (names that start with the words typed before the others).
+    pub fn pick_matches(&self, sport: bool, log: bool) -> Vec<(String, String)> {
+        let q = self.browse(log).q.trim().to_lowercase();
         if q.is_empty() {
             return Vec::new();
         }
@@ -462,17 +473,18 @@ impl State {
         v.into_iter().map(|(_, id, name)| (id, name)).collect()
     }
 
-    /// What the Add window lists when nothing is typed: for sport the favourites then the other activities;
-    /// for food the foods of the tag browsed (the favourites, a tag, or those without a tag).
-    pub fn pick_list(&self, sport: bool) -> Vec<String> {
+    /// What a list shows when nothing is typed: for sport the favourites then the other activities;
+    /// for food the foods of the tag browsed (the favourites, all of them, a tag, or those without a tag).
+    pub fn pick_list(&self, sport: bool, log: bool) -> Vec<String> {
         if sport {
             let mut v: Vec<String> = self.quick_activities().iter().map(|a| a.id.clone()).collect();
             v.extend(self.data.activities.iter().filter(|a| !v.contains(&a.id)).map(|a| a.id.clone()).collect::<Vec<_>>());
             return v;
         }
         let foods = &self.data.foods;
-        match self.pick_tag.as_str() {
+        match self.browse(log).tag.as_str() {
             FAVOURITES => self.quick_foods().iter().map(|f| f.id.clone()).collect(),
+            ALL => foods.iter().map(|f| f.id.clone()).collect(),
             UNTAGGED => foods.iter().filter(|f| f.tags.is_empty()).map(|f| f.id.clone()).collect(),
             t => foods.iter().filter(|f| f.tags.iter().any(|x| x == t)).map(|f| f.id.clone()).collect(),
         }
@@ -736,7 +748,7 @@ impl State {
             Dlg::Scan { .. } => {}
             Dlg::Add { sport } => {
                 // ↵ in the search: the first match.
-                let Some((id, _)) = self.pick_matches(sport).into_iter().next() else {
+                let Some((id, _)) = self.pick_matches(sport, true).into_iter().next() else {
                     return Err(if sport { "No activity matches: tap New activity" } else { "No food matches: tap New food" }.into());
                 };
                 self.pick(sport, &id);
@@ -853,9 +865,19 @@ fn paste_fill(form: &Form) -> Vec<Live> {
     out
 }
 
-/// The Add food window's first choice: favourites and often logged foods.
+/// What a food list browses, in the Add window or the Foods tab: what is typed in its search, and its tag.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Browse {
+    pub q: String,
+    /// FAVOURITES, ALL, UNTAGGED or one of the foods' tags.
+    pub tag: String,
+}
+
+/// A food list's first choice: favourites and often logged foods.
 pub const FAVOURITES: &str = "";
-/// Its last choice: the foods without a tag.
+/// Every food, A→Z.
+pub const ALL: &str = "*";
+/// The last choice: the foods without a tag.
 pub const UNTAGGED: &str = "~";
 
 /// The quantity after a tap on − or +: one unit more or less, never below half a unit.
@@ -1121,20 +1143,33 @@ mod tests {
     fn browse_by_group() {
         let mut s = state();
         s.open(Dlg::Add { sport: false });
-        assert_eq!(s.pick_tag, FAVOURITES);
-        assert_eq!(s.pick_list(false), vec!["rice"], "the pinned food");
-        s.pick_tag = "bread".into();
-        assert_eq!(s.pick_list(false), vec!["bag"]);
-        s.pick_tag = UNTAGGED.into();
-        assert_eq!(s.pick_list(false), vec!["rice"]);
+        assert!(s.logging());
+        assert_eq!(s.pick.tag, FAVOURITES);
+        assert_eq!(s.pick_list(false, true), vec!["rice"], "the pinned food");
+        s.pick.tag = ALL.into();
+        assert_eq!(s.pick_list(false, true), vec!["bag", "rice"], "A→Z");
+        s.pick.tag = "bread".into();
+        assert_eq!(s.pick_list(false, true), vec!["bag"]);
+        s.pick.tag = UNTAGGED.into();
+        assert_eq!(s.pick_list(false, true), vec!["rice"]);
         // The search finds a group's foods by its name too.
-        s.pick_q = "brea".into();
-        assert_eq!(s.pick_matches(false), vec![("bag".to_string(), "Baguette".to_string())]);
-        // A food created from a group belongs to it.
-        s.pick_tag = "bread".into();
+        s.pick.q = "brea".into();
+        assert_eq!(s.pick_matches(false, true), vec![("bag".to_string(), "Baguette".to_string())]);
+        // The Foods tab browses on its own: the window leaves it as it was.
+        assert_eq!(s.foods_tab, Browse::default());
+        assert!(s.pick_matches(false, false).is_empty());
+        // A food created from a group belongs to it, from the window or from the Foods tab.
+        s.pick.tag = "bread".into();
         s.open(Dlg::Food { id: None, prefill: None, then_log: true });
         assert!(crate::view::dialog(&s).contains(r#"id="f-tags" data-i="f-tags" value="bread""#));
-        assert_eq!(s.pick_list(true), vec!["run"]);
+        s.foods_tab.tag = UNTAGGED.into();
+        s.open(Dlg::Food { id: None, prefill: None, then_log: false });
+        assert!(!s.logging());
+        assert!(crate::view::dialog(&s).contains(r#"id="f-tags" data-i="f-tags" value="""#));
+        s.foods_tab.tag = "bread".into();
+        s.open(Dlg::Food { id: None, prefill: None, then_log: false });
+        assert!(crate::view::dialog(&s).contains(r#"id="f-tags" data-i="f-tags" value="bread""#));
+        assert_eq!(s.pick_list(true, true), vec!["run"]);
     }
 
     #[test]

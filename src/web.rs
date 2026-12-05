@@ -611,10 +611,11 @@ fn on_click(e: web_sys::Event) {
             open_dialog();
         }
         "ptag" => {
-            // A tag of the Add food window: its foods, and the tag buttons redrawn.
+            // A tag of the food list (Add food or the Foods tab): its foods, and the tag buttons redrawn.
             let (tags, list) = with(|s| {
-                s.pick_tag = v.clone();
-                (view::pick_tags(s), view::pick_results(s, false))
+                let log = s.logging();
+                s.browse_mut(log).tag = v.clone();
+                (view::pick_tags(s, log), view::pick_results(s, false, log))
             });
             set_html("ptags", &tags);
             set_html("plist", &list);
@@ -652,13 +653,15 @@ fn on_click(e: web_sys::Event) {
         }
         "new-food" | "new-food-log" | "edit-food" | "new-act" | "new-act-log" | "edit-act" | "scan-log" | "scan-dict" => {
             let d = match act.as_str() {
-                "new-food" => Dlg::Food { id: None, prefill: None, then_log: false },
-                "new-food-log" => Dlg::Food {
-                    id: None,
-                    // What was typed in the Add window becomes its name.
-                    prefill: Some(OffItem { name: with(|s| s.pick_q.trim().to_string()), ..Default::default() }),
-                    then_log: true,
-                },
+                "new-food" | "new-food-log" => {
+                    let log = act == "new-food-log";
+                    Dlg::Food {
+                        id: None,
+                        // What was typed in the search becomes its name.
+                        prefill: Some(OffItem { name: with(|s| s.browse(log).q.trim().to_string()), ..Default::default() }),
+                        then_log: log,
+                    }
+                }
                 "edit-food" => Dlg::Food { id: Some(id), prefill: None, then_log: false },
                 "new-act" => Dlg::Activity { id: None, then_log: false },
                 "new-act-log" => Dlg::Activity { id: None, then_log: true },
@@ -672,10 +675,6 @@ fn on_click(e: web_sys::Event) {
             if scanning {
                 spawn_local(scan());
             }
-        }
-        "pin-food" => {
-            with(|s| s.toggle_pin_food(&id));
-            changed();
         }
         "pin-act" => {
             with(|s| s.toggle_pin_activity(&id));
@@ -820,23 +819,18 @@ fn on_input(e: web_sys::Event) {
     let value = t.dyn_ref::<HtmlInputElement>().map(|i| i.value()).or_else(|| t.dyn_ref::<HtmlSelectElement>().map(|s| s.value())).unwrap_or_default();
     match kind.as_str() {
         "pick-q" => {
+            // The search of a list: the Add window's, or the Foods tab's.
             let (h, typing) = with(|s| {
-                s.pick_q = value;
+                let log = s.logging();
+                s.browse_mut(log).q = value;
                 let sport = matches!(s.dlg, Some(Dlg::Add { sport: true }));
-                (view::pick_results(s, sport), !s.pick_q.trim().is_empty())
+                (view::pick_results(s, sport, log), !s.browse(log).q.trim().is_empty())
             });
             set_html("plist", &h);
             // While typing, the search covers every food: the tags step aside.
             if let Some(f) = el("ptags").and_then(|e| e.dyn_into::<HtmlElement>().ok()) {
                 f.set_hidden(typing);
             }
-        }
-        "dict-q" => {
-            let h = with(|s| {
-                s.dict_q = value;
-                view::dict_rows(s)
-            });
-            set_html("dlist", &h);
         }
         "act-q" => {
             let h = with(|s| {

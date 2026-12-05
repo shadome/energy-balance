@@ -295,10 +295,25 @@ function seed() {
   assert.ok((await text('.title')).includes('Tue 1 Dec'));
   await shot('06-past-day');
 
-  // 10. Foods: tags under the names; look up on Open Food Facts, tag it, save.
+  // 10. Foods: the same list as Add food, browsed on its own; a tap opens the food's form.
   await page.click('[data-a=tab][data-v=foods]');
-  assert.ok((await text('#dlist [data-id=tofu]')).includes('Proteins · Home cooked'));
+  await page.waitForSelector('main #plist [data-a=edit-food]');
+  assert.strictEqual(await page.getAttribute('#ptags [data-v=""]', 'aria-pressed'), 'true', 'favourites first');
+  assert.strictEqual(await page.locator('main #plist [data-a=pick]').count(), 0, 'a tap edits, never logs');
+  await page.click('#ptags [data-v=proteins]');
+  await page.waitForSelector('#plist [data-a=edit-food][data-id=tofu]');
+  assert.strictEqual(await page.locator('#plist [data-id=rice]').count(), 0, 'only the proteins');
+  assert.ok(await page.evaluate(() => document.scrollingElement.scrollHeight <= innerHeight + 1), 'no page scroll');
   await shot('07-foods');
+  await page.click('#plist [data-id=tofu]');
+  assert.strictEqual(await page.inputValue('#dlg #f-name'), 'Tofu, firm');
+  await page.click('#dlg [data-a=close]');
+  await closed();
+  assert.strictEqual(await page.getAttribute('#ptags [data-v=proteins]', 'aria-pressed'), 'true', 'the tab keeps its tag');
+  await page.click('#ptags [data-v="*"]');
+  await page.waitForSelector('#plist [data-id=rice]');
+  assert.strictEqual(await page.locator('#plist [data-a=edit-food]').count(), db.foods.length, 'All: every food');
+  // Look up on Open Food Facts, tag it, save.
   await page.click('[data-a=new-food]');
   await page.fill('#f-name', 'peanut butter');
   await page.click('[data-a=off-search]');
@@ -316,6 +331,13 @@ function seed() {
   await synced();
   const pb = db.foods.find((x) => x.name.startsWith('Peanut butter crunchy'));
   assert.ok(pb && pb.barcode === '5000159407236' && pb.pinned === 'x' && pb.tags === 'breakfast', JSON.stringify(pb));
+  // The tab's search: every food, by name or tag; the tags step aside; a way to create what is not there.
+  await page.fill('#pick-q', 'peanut');
+  await page.waitForSelector('#plist [data-a=edit-food][data-id="' + pb.id + '"]');
+  assert.strictEqual(await page.locator('#plist [data-a=edit-food]').count(), 1);
+  assert.ok(await page.locator('#ptags').evaluate((e) => e.hidden), 'the tags step aside');
+  assert.ok((await text('#plist .new')).includes('New food “peanut”'));
+  await page.fill('#pick-q', '');
 
   // 11. Typed barcode: unknown → prefilled from Open Food Facts, saved, then its amount and logged.
   await page.click('[data-a=tab][data-v=day]');

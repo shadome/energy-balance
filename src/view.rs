@@ -5,7 +5,7 @@ use crate::chart;
 use crate::energy;
 use crate::html::*;
 use crate::model::*;
-use crate::state::{Dlg, Install, State, Tab, FAVOURITES, UNTAGGED};
+use crate::state::{Dlg, Install, State, Tab, ALL, FAVOURITES, UNTAGGED};
 use crate::time::{self, DAY};
 use std::fmt::Write;
 
@@ -185,20 +185,59 @@ fn day_view(st: &State) -> String {
     o
 }
 
-/// The Add food window's tags: ★ Favourites, each tag of the foods (A→Z), and Other for foods without one.
-pub fn pick_tags(st: &State) -> String {
+// ---------------------------------------------------------------- Food list: the Foods tab and the Add window
+
+/// The list of foods, the same in the Foods tab and in the Add food window (`log`): a search with Scan and New,
+/// the tags, and the foods of the tag browsed or found by the search. A tap on a food logs it in the window and
+/// opens its form in the tab. The Add sport window is the same list of activities, without tags or Scan.
+pub fn browser(st: &State, sport: bool, log: bool) -> String {
+    let b = st.browse(log);
+    let mut o = String::new();
+    let (n, what) = if sport { (st.data.activities.len(), "activities") } else { (st.data.foods.len(), "foods") };
+    w!(
+        o,
+        r#"<div class="toolbar"><label class="search">{ICON_SEARCH}<input id="pick-q" data-i="pick-q" type="search" placeholder="Search {n} {what}" autocomplete="off"{} value="{}"></label>"#,
+        // ↵ in the window's search logs the first match.
+        if log { r#" enterkeyhint="go""# } else { "" },
+        esc(&b.q)
+    );
+    if !sport {
+        w!(o, r#"<button type="button" class="mini" data-a="{}">{ICON_SCAN}Scan</button>"#, if log { "scan-log" } else { "scan-dict" });
+    }
+    w!(o, r#"<button type="button" class="mini" data-a="{}">{ICON_PLUS}New</button></div>"#, new_action(sport, log));
+    if !sport {
+        // While typing, the search covers every food: the tags step aside.
+        w!(o, r#"<div class="tags" id="ptags"{}>{}</div>"#, if b.q.trim().is_empty() { "" } else { " hidden" }, pick_tags(st, log));
+    }
+    w!(o, r#"<div class="plist" id="plist">{}</div>"#, pick_results(st, sport, log));
+    o
+}
+
+/// New: in the window, the food or activity is logged once saved.
+fn new_action(sport: bool, log: bool) -> &'static str {
+    match (sport, log) {
+        (true, _) => "new-act-log",
+        (false, true) => "new-food-log",
+        (false, false) => "new-food",
+    }
+}
+
+/// The food list's tags: ★ Favourites, All, each tag of the foods (A→Z), and Other for foods without one.
+pub fn pick_tags(st: &State, log: bool) -> String {
+    let current = &st.browse(log).tag;
     let mut o = String::new();
     let mut chip = |v: &str, label: &str, n: Option<usize>| {
         w!(
             o,
             r#"<button type="button" class="tag" data-a="ptag" data-v="{}" aria-pressed="{}">{}{}</button>"#,
             esc(v),
-            st.pick_tag == v,
+            current == v,
             esc(label),
             n.map(|n| format!("<small>{n}</small>")).unwrap_or_default()
         );
     };
     chip(FAVOURITES, "★ Favourites", None);
+    chip(ALL, "All", Some(st.data.foods.len()));
     for (t, n) in st.data.food_tags() {
         chip(&t, &tag_label(&t), Some(n));
     }
@@ -209,14 +248,15 @@ pub fn pick_tags(st: &State) -> String {
     o
 }
 
-/// One row of the Add window's list.
-fn pick_row(st: &State, sport: bool, id: &str) -> String {
+/// One row of the list: a tap logs it (the Add window) or opens its form (the Foods tab).
+fn pick_row(st: &State, sport: bool, id: &str, log: bool) -> String {
+    let act = if log { "pick" } else if sport { "edit-act" } else { "edit-food" };
     let mut o = String::new();
     if sport {
         if let Some(a) = st.data.activity(id) {
             w!(
                 o,
-                r#"<button type="button" class="pr" data-a="pick" data-id="{}"><span class="n">{}{}</span><span class="m">{} · {} kcal</span></button>"#,
+                r#"<button type="button" class="pr" data-a="{act}" data-id="{}"><span class="n">{}{}</span><span class="m">{} · {} kcal</span></button>"#,
                 esc(id),
                 if a.pinned { "★ " } else { "" },
                 esc(&a.name),
@@ -228,7 +268,7 @@ fn pick_row(st: &State, sport: bool, id: &str) -> String {
         let (qty, m) = f.default_amount();
         w!(
             o,
-            r#"<button type="button" class="pr" data-a="pick" data-id="{}"><span class="n">{}{}</span><span class="m">{} · {} kcal</span></button>"#,
+            r#"<button type="button" class="pr" data-a="{act}" data-id="{}"><span class="n">{}{}</span><span class="m">{} · {} kcal</span></button>"#,
             esc(id),
             if f.pinned { "★ " } else { "" },
             esc(&f.name),
@@ -239,28 +279,29 @@ fn pick_row(st: &State, sport: bool, id: &str) -> String {
     o
 }
 
-/// The Add window's list: what the search finds (and a way to create what is not there yet), or, with
+/// The list under the search: what the search finds (and a way to create what is not there yet), or, with
 /// nothing typed, the tag browsed.
-pub fn pick_results(st: &State, sport: bool) -> String {
-    let q = st.pick_q.trim();
+pub fn pick_results(st: &State, sport: bool, log: bool) -> String {
+    let q = st.browse(log).q.trim();
     let mut o = String::new();
     if q.is_empty() {
-        let list = st.pick_list(sport);
+        let list = st.pick_list(sport, log);
         for id in &list {
-            o.push_str(&pick_row(st, sport, id));
+            o.push_str(&pick_row(st, sport, id, log));
         }
         if list.is_empty() {
-            o.push_str(match (sport, st.pick_tag.as_str()) {
-                (true, _) => r#"<p class="hint">No activities yet: tap New activity.</p>"#,
+            o.push_str(match (sport, st.browse(log).tag.as_str()) {
+                (true, _) => r#"<p class="hint">No activities yet: tap New.</p>"#,
+                (false, _) if st.data.foods.is_empty() => r#"<p class="hint">No foods yet: tap New, or Scan a barcode.</p>"#,
                 (false, FAVOURITES) => r#"<p class="hint">Star foods (★ in their form) or log a few: they show here. Or pick a tag above.</p>"#,
                 _ => r#"<p class="hint">No food with this tag.</p>"#,
             });
         }
         return o;
     }
-    let matches = st.pick_matches(sport);
+    let matches = st.pick_matches(sport, log);
     for (id, _) in matches.iter().take(40) {
-        o.push_str(&pick_row(st, sport, id));
+        o.push_str(&pick_row(st, sport, id, log));
     }
     if matches.is_empty() {
         w!(o, r#"<p class="empty">Nothing called “{}” yet.</p>"#, esc(q));
@@ -268,7 +309,7 @@ pub fn pick_results(st: &State, sport: bool) -> String {
     w!(
         o,
         r#"<button type="button" class="pr new" data-a="{}">{ICON_PLUS}<span class="n">New {} “{}”</span></button>"#,
-        if sport { "new-act-log" } else { "new-food-log" },
+        new_action(sport, log),
         if sport { "activity" } else { "food" },
         esc(q)
     );
@@ -352,42 +393,9 @@ fn month_view(st: &State) -> String {
 
 // ---------------------------------------------------------------- Dictionaries
 
+/// The Foods tab: the same list as the Add food window, where a tap opens the food's form.
 fn foods_view(st: &State) -> String {
-    let mut o = String::new();
-    w!(
-        o,
-        r#"<div class="toolbar"><label class="search">{ICON_SEARCH}<input id="dict-q" data-i="dict-q" type="search" placeholder="Search {} foods" autocomplete="off" value="{}"></label><button type="button" class="mini" data-a="scan-dict">{ICON_SCAN}Scan</button><button type="button" class="mini" data-a="new-food">{ICON_PLUS}New</button></div>"#,
-        st.data.foods.len(),
-        esc(&st.dict_q)
-    );
-    o.push_str(r#"<div class="tbl tf"><div class="th"><span>Food</span><span>per</span><span>kcal</span><span>Prot</span><span>Fibre</span><span>Pin</span></div><div id="dlist" class="scroll">"#);
-    o.push_str(&dict_rows(st));
-    o.push_str("</div></div>");
-    o
-}
-
-pub fn dict_rows(st: &State) -> String {
-    let mut o = String::new();
-    let list = st.search_foods(&st.dict_q);
-    if list.is_empty() {
-        o.push_str(r#"<p class="empty">No foods. Tap New, or Scan a barcode.</p>"#);
-    }
-    for f in list {
-        w!(
-            o,
-            r#"<div class="tr" data-a="edit-food" data-id="{0}" role="button" tabindex="0"><span class="n">{1}{8}</span><span class="u">{2}</span><span>{3}</span><span>{4}</span><span>{5}</span><button type="button" class="pin" data-a="pin-food" data-id="{0}" aria-pressed="{6}" aria-label="Pin">{7}</button></div>"#,
-            esc(&f.id),
-            esc(&f.name),
-            f.unit.basis(),
-            kc(f.per.kcal),
-            gr(f.per.protein),
-            gr(f.per.fibre),
-            f.pinned,
-            if f.pinned { "★" } else { "☆" },
-            if f.tags.is_empty() { String::new() } else { format!("<small>{}</small>", esc(&f.tags.iter().map(|t| tag_label(t)).collect::<Vec<_>>().join(" · "))) }
-        );
-    }
-    o
+    browser(st, false, false)
 }
 
 fn sport_view(st: &State) -> String {
@@ -658,8 +666,9 @@ pub fn dialog(st: &State) -> String {
         }
         Dlg::Food { id, prefill, then_log } => {
             let old = id.as_deref().and_then(|id| data.food(id));
-            // A new food made from the Add window belongs to the tag browsed there.
-            let browsed = if *then_log && st.pick_tag != FAVOURITES && st.pick_tag != UNTAGGED { vec![st.pick_tag.clone()] } else { Vec::new() };
+            // A new food belongs to the tag browsed in the list it was made from (the Add window or the Foods tab).
+            let tag = &st.browse(*then_log).tag;
+            let browsed = if [FAVOURITES, ALL, UNTAGGED].contains(&tag.as_str()) { Vec::new() } else { vec![tag.clone()] };
             let (name, unit, per, ug, (dq, dm), pinned, barcode, tags) = match (old, prefill) {
                 (Some(f), _) => (f.name.clone(), f.unit, Some(f.per), f.unit_g, f.default_amount(), f.pinned, f.barcode.clone(), f.tags.clone()),
                 (None, Some(p)) => {
@@ -705,7 +714,7 @@ pub fn dialog(st: &State) -> String {
             w!(
                 o,
                 r#"<div class="fg"><label class="fl w4">Name<input id="f-name" value="{}"></label><label class="fl w2">Total kcal per hour<input id="f-kph" inputmode="decimal" value="{}"></label><label class="fl w2">Usual duration<span class="iu"><input id="f-dmin" inputmode="decimal" value="{}"><i>min</i></span></label><label class="cb w2"><input type="checkbox" id="f-pin"{}>★ Favourite: first in Add sport</label></div>"#,
-                esc(old.map(|a| a.name.as_str()).unwrap_or(st.pick_q.trim())),
+                esc(old.map(|a| a.name.as_str()).unwrap_or(if *then_log { st.pick.q.trim() } else { "" })),
                 old.map(|a| field_num(a.kcal_per_hour, false)).unwrap_or_default(),
                 field_num(old.map(|a| a.default_min).unwrap_or(60.0), false),
                 if old.map(|a| a.pinned).unwrap_or(false) { " checked" } else { "" }
@@ -726,26 +735,8 @@ pub fn dialog(st: &State) -> String {
             o.push_str(&dlg_foot(old.is_some(), if *then_log { "Save and log" } else { "Save" }));
         }
         Dlg::Add { sport } => {
-            let sport = *sport;
-            o.push_str(&dlg_head(if sport { "Add sport" } else { "Add food" }));
-            w!(
-                o,
-                r#"<label class="search">{ICON_SEARCH}<input id="pick-q" data-i="pick-q" type="search" placeholder="Search your {} {}" autocomplete="off" enterkeyhint="go"></label>"#,
-                if sport { data.activities.len() } else { data.foods.len() },
-                if sport { "activities" } else { "foods" }
-            );
-            if !sport {
-                w!(o, r#"<div class="tags" id="ptags">{}</div>"#, pick_tags(st));
-            }
-            w!(o, r#"<div class="plist" id="plist">{}</div>"#, pick_results(st, sport));
-            if sport {
-                w!(o, r#"<div class="df pickf"><button type="button" class="btn" data-a="new-act-log">{ICON_PLUS}New activity</button></div>"#);
-            } else {
-                w!(
-                    o,
-                    r#"<div class="df pickf"><button type="button" class="btn" data-a="scan-log">{ICON_SCAN}Scan</button><button type="button" class="btn" data-a="new-food-log">{ICON_PLUS}New food</button></div>"#
-                );
-            }
+            o.push_str(&dlg_head(if *sport { "Add sport" } else { "Add food" }));
+            o.push_str(&browser(st, *sport, true));
         }
         Dlg::Scan { .. } => {
             o.push_str(&dlg_head("Scan a barcode or QR code"));
@@ -940,13 +931,22 @@ mod tests {
         // The Add window: favourites first, then what the search finds, and a way to create it.
         st.open(Dlg::Add { sport: false });
         assert!(dialog(&st).contains(r#"data-a="pick" data-id="r""#), "a pinned food is a favourite");
-        st.pick_q = "ric".into();
-        let r = pick_results(&st, false);
-        assert!(r.contains(r#"data-id="r""#) && r.contains("New food “ric”"), "{r}");
-        st.pick_q = "zz".into();
-        assert!(pick_results(&st, false).contains("Nothing called"));
-        st.pick_q = "ru".into();
-        assert!(pick_results(&st, true).contains(r#"data-id="a""#));
+        st.pick.q = "ric".into();
+        let r = pick_results(&st, false, true);
+        assert!(r.contains(r#"data-a="pick" data-id="r""#) && r.contains(r#"data-a="new-food-log""#) && r.contains("New food “ric”"), "{r}");
+        st.pick.q = "zz".into();
+        assert!(pick_results(&st, false, true).contains("Nothing called"));
+        st.pick.q = "ru".into();
+        assert!(pick_results(&st, true, true).contains(r#"data-id="a""#));
+        // The Foods tab: the same list, where a tap opens the food's form, browsed on its own.
+        st.close();
+        st.tab = Tab::Foods;
+        let h = app(&st);
+        assert!(h.contains(r#"id="ptags""#) && h.contains(r#"data-a="edit-food" data-id="r""#) && h.contains(r#"data-a="scan-dict""#), "{h}");
+        assert!(!h.contains(r#"data-a="pick""#) && !h.contains(r#"data-a="new-food-log""#));
+        st.foods_tab.q = "ric".into();
+        let h = app(&st);
+        assert!(h.contains(r#"value="ric""#) && h.contains(r#"id="ptags" hidden"#) && h.contains(r#"data-a="new-food">"#), "{h}");
         // The sport form offers the two intensities around the average.
         st.open(Dlg::Sport { id: None, activity_id: "a".into() });
         let h = dialog(&st);

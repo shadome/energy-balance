@@ -30,7 +30,7 @@ svg{display:block}
 .main{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding-bottom:calc(8px + env(safe-area-inset-bottom,0px))}
 .main.fit{overflow:hidden;display:flex;flex-direction:column}
 .main.fit>*{flex:none}
-.main.fit>.scroll,.main.fit>.tbl{flex:1 1 0;min-height:0}
+.main.fit>.scroll,.main.fit>.tbl,.main.fit>.plist{flex:1 1 0;min-height:0}
 .scroll{overflow:auto;overscroll-behavior:contain;min-height:0;-webkit-overflow-scrolling:touch}
 .boot{color:var(--muted);text-align:center;margin-top:40vh}
 
@@ -162,21 +162,18 @@ svg{display:block}
 .msum .st span{font-size:9px;letter-spacing:.08em}
 
 /* ---------- Foods / Sport lists ---------- */
-.toolbar{display:flex;gap:6px;align-items:center;margin:2px 0 6px}
+.toolbar{display:flex;gap:6px;align-items:center;margin:2px 0 8px}
 .toolbar .search{flex:1;margin:0}
-.toolbar .mini{height:32px}
+.toolbar .search,.toolbar .mini{height:40px}
 .tbl{background:var(--surface);border-radius:2px;padding:0 6px 2px;display:flex;flex-direction:column}
 .tbl>.scroll{flex:1 1 0}
 .th,.tr{display:grid;gap:4px;align-items:center;text-align:right}
-.tf .th,.tf .tr{grid-template-columns:minmax(0,1fr) 38px 34px 32px 32px 26px}
 .ta .th,.ta .tr{grid-template-columns:minmax(0,1fr) 48px 44px 26px}
 .th{font:700 9.5px/1 var(--font-ui);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:7px 0 5px}
 .th span:last-child{text-align:center}
 .tr{border-top:1px solid var(--line);min-height:34px;font:600 13px/1.1 var(--font-ui);font-variant-numeric:tabular-nums;cursor:pointer}
 .th span:first-child,.tr .n{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tr .n{font-size:14px;padding:4px 0}
-.tr .n small{display:block;font:600 10.5px/1.2 var(--font-ui);color:var(--muted);overflow:hidden;text-overflow:ellipsis}
-.tr .u{color:var(--muted);font-size:11px}
 .pin{border:0;background:transparent;color:var(--muted);font-size:17px;line-height:1;height:32px;padding:0}
 .pin[aria-pressed="true"]{color:var(--fg)}
 
@@ -219,12 +216,11 @@ svg{display:block}
 .df{position:sticky;bottom:0;z-index:2;background:var(--bg);display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:6px;margin-top:auto;
   padding:8px 0 calc(8px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--line)}
 .df .btn{height:44px}
-.pickf{display:flex}
-.pickf .btn{flex:1}
-/* The Add window: search and groups stay, the list scrolls. */
+/* The food list (the Foods tab, the Add window): search and tags stay, the list scrolls. */
 .dlgf:has(.plist){overflow:hidden}
+.dlg .toolbar{margin:2px 0 0}
+.main>.tags{margin-bottom:8px}
 .plist{flex:1 1 0;min-height:0;overflow:auto;overscroll-behavior:contain;margin:0 -2px}
-.dlg .search{height:40px;margin:2px 0 0}
 .tags{display:flex;flex-wrap:wrap;gap:5px}
 .tag{height:32px;padding:0 11px;border:1px solid var(--line);border-radius:16px;background:var(--surface-2);color:var(--fg);
   font:700 13px/1 var(--font-ui);display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
@@ -232,7 +228,7 @@ svg{display:block}
 .tag[aria-pressed="true"]{background:var(--fg);color:var(--bg);border-color:var(--fg)}
 .tag[aria-pressed="true"] small{color:var(--bg);opacity:.7}
 .pr{display:flex;align-items:baseline;justify-content:space-between;gap:10px;width:100%;min-height:46px;border:0;border-bottom:1px solid var(--line);
-  background:transparent;color:var(--fg);padding:12px 4px;text-align:left}
+  background:transparent;color:var(--fg);padding:12px 8px 12px 4px;text-align:left}
 .pr .n{flex:1;min-width:0;font:700 15px/1.2 var(--font-ui);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pr .m{flex:none;font:600 12.5px/1 var(--font-ui);color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 .pr.new{justify-content:flex-start;align-items:center;color:var(--focus);border-bottom:0}
@@ -283,7 +279,6 @@ svg{display:block}
 .toast .mini{height:30px}
 
 @media (max-width:360px){
-  .tf .th,.tf .tr{grid-template-columns:minmax(0,1fr) 34px 32px 28px 28px 24px}
   .st b{font-size:21px}
 }
 /* Short windows (a phone held sideways, a keyboard up): the chart gives way first. */

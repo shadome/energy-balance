@@ -102,27 +102,14 @@ fn day_view(st: &State) -> String {
     let burnt_main = sum.burnt_now.unwrap_or(sum.burnt);
     let bal = sum.balance();
     w!(o, r#"<div class="stats"><div class="st"><span>Eaten</span><b>{}</b></div>"#, kc(sum.eaten.kcal));
-    match sum.burnt_now {
-        Some(_) => {
-            let bed = energy::burn_window(&d.settings, day).1;
-            w!(o, r#"<div class="st"><span>Burnt so far</span><b>{}</b><i>/ {} by {}</i></div>"#, kc(burnt_main), kc(sum.burnt), time::fmt_hm(bed));
-        }
-        None => {
-            w!(o, r#"<div class="st"><span>Burnt</span><b>{}</b></div>"#, kc(burnt_main));
-        }
-    }
+    // The whole day's burn, to bedtime, is where the chart's burnt line ends.
+    let burnt_label = if sum.burnt_now.is_some() { "Burnt so far" } else { "Burnt" };
+    w!(o, r#"<div class="st"><span>{burnt_label}</span><b>{}</b></div>"#, kc(burnt_main));
     w!(
         o,
         r#"<div class="st"><span>Balance</span><b class="{}">{}</b></div></div>"#,
         if bal > 0.0 { "pos" } else { "neg" },
         signed(bal)
-    );
-    w!(
-        o,
-        r#"<div class="macros">Protein <b>{}</b> g · Fibre <b>{}</b> g<span class="grow"></span>Sport <b>{}</b></div>"#,
-        gr(sum.eaten.protein),
-        gr(sum.eaten.fibre),
-        if sum.sport_min > 0.0 { minutes(sum.sport_min) } else { "–".into() }
     );
     // Chart.
     w!(
@@ -131,12 +118,20 @@ fn day_view(st: &State) -> String {
         if day == today { format!("now {}", time::fmt_hm(st.now)) } else { String::new() },
         chart::day_chart(d, day, st.now)
     );
-    // Food and sport: what is logged, and a field that opens the Add window.
+    // Food and sport, as big as one another: the day's totals by their titles, what is logged, and a field that
+    // opens the Add window.
     let entries: Vec<&FoodEntry> = d.food_entries(day).collect();
+    let (food_total, food_cols) = if entries.is_empty() {
+        (String::new(), String::new())
+    } else {
+        (
+            format!(r#"<em class="gx">Protein <b>{}</b> g · Fibre <b>{}</b> g</em>"#, gr(sum.eaten.protein), gr(sum.eaten.fibre)),
+            format!("{} · P·Fibre g", entries.len()),
+        )
+    };
     w!(
         o,
-        r#"<section class="grp pane pf"><div class="ghead"><span>Food</span><span>{}</span></div><button type="button" class="add" data-a="add-food">{ICON_SEARCH}<span>Add food</span>{ICON_PLUS}</button>"#,
-        if entries.is_empty() { String::new() } else { format!("{} · P·Fibre g", entries.len()) }
+        r#"<section class="grp pane pf"><div class="ghead"><span>Food{food_total}</span><span>{food_cols}</span></div><button type="button" class="add" data-a="add-food">{ICON_SEARCH}<span>Add food</span>{ICON_PLUS}</button>"#
     );
     o.push_str(r#"<div class="scroll log">"#);
     if entries.is_empty() {
@@ -157,10 +152,14 @@ fn day_view(st: &State) -> String {
     }
     o.push_str("</div></section>");
     let sports: Vec<&SportEntry> = d.sport_entries(day).collect();
+    let (sport_total, sport_cols) = if sports.is_empty() {
+        (String::new(), "")
+    } else {
+        (format!(r#"<em class="gx"><b>{}</b></em>"#, minutes(sum.sport_min)), "kcal · above basal")
+    };
     w!(
         o,
-        r#"<section class="grp pane ps"><div class="ghead"><span>Sport</span><span>{}</span></div><button type="button" class="add" data-a="add-sport">{ICON_SEARCH}<span>Add sport</span>{ICON_PLUS}</button><div class="scroll log sl">"#,
-        if sports.is_empty() { String::new() } else { "kcal · above basal".to_string() }
+        r#"<section class="grp pane ps"><div class="ghead"><span>Sport{sport_total}</span><span>{sport_cols}</span></div><button type="button" class="add" data-a="add-sport">{ICON_SEARCH}<span>Add sport</span>{ICON_PLUS}</button><div class="scroll log sl">"#
     );
     if sports.is_empty() {
         o.push_str(r#"<p class="empty">No sport logged.</p>"#);

@@ -1,6 +1,6 @@
 //! The day chart: cumulative kcal burnt (basal + sport) and eaten over the awake hours (wake-up → bedtime),
 //! as inline SVG. Burnt starts at what the night burnt; it is solid up to now and dashed where it is
-//! projected. Eaten is a step curve.
+//! projected. Eaten rises over the half hour after each food, the time it takes to feel full.
 
 use crate::energy;
 use crate::html::kc;
@@ -90,13 +90,13 @@ fn series(data: &Data, day: i64, now: Min) -> Series {
     Series { from, len, burnt, eaten, now_x, future: day > today_day, ymax, step }
 }
 
-/// The values under a given minute since wake-up: (burnt, eaten). Food from before wake-up counts at 0.
+/// The values under a given minute since wake-up: (burnt, eaten), as the curves show them.
 pub fn values_at(data: &Data, day: i64, x: i64) -> (f64, f64) {
     let (from, len) = frame(data, day);
     let sports = energy::sports_in(data, day);
     let burnt = energy::burnt_until(&data.settings, day, &sports, from + x);
-    let eaten = data.food_entries(day).filter(|e| (e.at - from).clamp(0, len) <= x).map(|e| e.n.kcal).sum();
-    (burnt, eaten)
+    let entries: Vec<&FoodEntry> = data.food_entries(day).collect();
+    (burnt, energy::eaten_at(&entries, from + len, from + x))
 }
 
 /// Crosshair geometry for minute `x`: (svg x, burnt y, eaten y).

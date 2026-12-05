@@ -13,11 +13,11 @@
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="preload" href="fonts/big-shoulders-display.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css?v=6c0f95f65f">
+<link rel="stylesheet" href="style.css?v=eb288471c3">
 <script>
 // The browser offers to install the app through this event once the page passes its install checks. It can come
 // before the app has started, so it is kept here for the Install button in Settings.
-window.ebVersion = '6c0f95f65f';
+window.ebVersion = 'eb288471c3';
 window.ebStandalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 window.ebCanInstall = 'onbeforeinstallprompt' in window;
 window.ebInstall = null;
@@ -30,8 +30,8 @@ addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); window.ebIn
 <dialog id="dlg" class="dlg"></dialog>
 <script type="module">
 // The whole app is Rust compiled to WebAssembly; this only loads it and the offline service worker.
-import init from './pkg/energy_balance.js?v=6c0f95f65f';
-init({ module_or_path: './pkg/energy_balance_bg.wasm?v=6c0f95f65f' })
+import init from './pkg/energy_balance.js?v=eb288471c3';
+init({ module_or_path: './pkg/energy_balance_bg.wasm?v=eb288471c3' })
   .catch((e) => { document.getElementById('app').innerHTML = '<p class="boot">Could not start: ' + e + '</p>'; });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 </script>

@@ -9,6 +9,8 @@ A dense, one-hand food and sport log for Android, with a day chart of energy **e
 2. Chrome menu ⋮ → **Install app**, or ⚙ Settings → App → **Install app** in the app. If that button stays off, Chrome does not find the page installable, and its menu only makes a shortcut.
 3. Start it from the home screen. It opens without the browser bar and works offline.
 
+The manifest's `id` is `/energy-balance/`, this app's own address: it names the installed app, so it must stay the same, and another app on the same github.io site must use its own (`/<repository>/`), never `./` or `/`, which would claim the whole site.
+
 ## First setup: the Google Sheet (once)
 The app talks to your spreadsheet through a small Apps Script web app, [`apps-script/Code.gs`](apps-script/Code.gs).
 

@@ -2,6 +2,7 @@
   "name": "Energy Balance",
   "short_name": "Energy",
   "description": "Food and sport log with an eaten-versus-burnt day chart, kept in a Google Sheet.",
+  "id": "/energy-balance/",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

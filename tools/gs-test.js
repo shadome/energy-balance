@@ -73,14 +73,16 @@ const K = props.API_KEY;
   assert.deepStrictEqual(Object.keys(t).map((k) => [k, t[k].length]), [['foods', 0], ['activities', 0], ['food_log', 0], ['sport_log', 0], ['settings', 0]]);
 }
 {
-  // A newer version pasted over an older one (no sport_log tab, no met column): its first call adds them, no setup.
+  // A newer version pasted over an older one (no sport_log tab, no met or size column): its first call adds them, no setup.
   sheets.splice(sheets.indexOf(ss.getSheetByName('sport_log')), 1);
   const ash = ss.getSheetByName('activities'), mi = ash.data[0].indexOf('met');
   ash.data = ash.data.map((row) => row.filter((_, j) => j !== mi));
+  const fsh = ss.getSheetByName('food_log'), si = fsh.data[0].indexOf('size');
+  fsh.data = fsh.data.map((row) => row.filter((_, j) => j !== si));
   props.SCHEMA = 'an older version';
   const t = ctx.doGet({ parameter: { key: K } }).tables;
   assert.deepStrictEqual(t.sport_log, []);
-  assert.ok(ss.getSheetByName('sport_log').data[0].includes('intensity') && ash.data[0].includes('met'));
+  assert.ok(ss.getSheetByName('sport_log').data[0].includes('intensity') && ash.data[0].includes('met') && fsh.data[0].includes('size'));
   assert.strictEqual(props.SCHEMA, JSON.stringify(vm.runInContext('SCHEMA', ctx)));
 }
 

@@ -138,6 +138,7 @@ svg{display:block}
 .lr .m{text-align:right;color:var(--muted);font-size:11.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .lr .int{font:700 10px/1 var(--font-ui);font-style:normal;color:var(--muted);border:1px solid var(--line-2);border-radius:2px;padding:1px 3px;margin-left:4px;vertical-align:1px}
 .lr .int.high{color:var(--burnt);border-color:color-mix(in srgb,var(--burnt) 50%,transparent)}
+.pf .lr .int.high{color:var(--eaten);border-color:color-mix(in srgb,var(--eaten) 50%,transparent)}
 
 /* ---------- Month ---------- */
 .cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px}
@@ -234,7 +235,7 @@ svg{display:block}
 .pr.new{justify-content:flex-start;align-items:center;color:var(--focus);border-bottom:0}
 .pr.new svg{width:16px;height:16px;flex:none}
 .plist .hint,.plist .empty{line-height:1.35;margin:10px 4px}
-/* Amounts: − and + around a count of units; intensity as three buttons. */
+/* Amounts: − and + around a count of units; intensity and portion size as three buttons. */
 .qbox{display:flex;gap:6px}
 .qbox .iu{flex:1}
 .stp{flex:none;width:52px;height:40px;border:1px solid var(--line);border-radius:2px;background:var(--surface-2);color:var(--fg);

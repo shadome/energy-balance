@@ -13,7 +13,7 @@ A **day runs from 04:00 to 04:00**: an entry at `2026-12-04T01:30:00` belongs to
 
 | Tab | Columns |
 |---|---|
-| `food_log` | `id, datetime, food_id, food, quantity, unit, kcal, protein, fibre` (may also have `carbs, fat`) |
+| `food_log` | `id, datetime, food_id, food, quantity, unit, kcal, protein, fibre, size` (may also have `carbs, fat`) |
 | `sport_log` | `id, start, minutes, activity_id, activity, kcal, intensity` |
 | `foods` | `id, name, unit, kcal, protein, fibre, default_qty, default_portion, unit_g, pinned, barcode, tags` (may also have `carbs, fat`) |
 | `activities` | `id, name, kcal_per_hour, met, default_min, pinned` |
@@ -26,8 +26,9 @@ A **day runs from 04:00 to 04:00**: an entry at `2026-12-04T01:30:00` belongs to
 - The usual amount is `default_qty` units when `default_portion` is `unit`, else `default_qty` grams (a `unit` food is always counted in units).
 - `tags` groups the foods for the app's *Add food* window: comma-separated, lowercase (`proteins, home cooked`). See section 5c.
 - In `food_log`, `unit` is `g` or `unit` (`quantity` 2, `unit` `unit` = two croissants). `kcal, protein, fibre` are the **totals for that quantity**, copied when the row was logged. `food_id` is the `foods` id (empty only on old one-off rows).
-- **One food, one measure, one time = one row.** Never write a second `food_log` row with the same `food_id`, `unit` and `datetime` as an existing one: add to that row instead (quantity and totals summed). The app does the same.
-- In `sport_log`, `kcal` is the **total** burnt during the session, basal included, and `start` is when it began. `intensity` is `low` (the session felt easier: −15 % on the activity's rate), `high` (harder: +15 %) or empty (its average).
+- `size` (only for `unit` `unit`) is `low` when the portion was smaller than usual (−20 % on the totals), `high` when bigger (+20 %), or empty. A row in grams always has it empty: the weight is exact.
+- **One food, one measure, one time = one row.** Never write a second `food_log` row with the same `food_id`, `unit` and `datetime` as an existing one: add to that row instead (quantity and totals summed). The app does the same. A row of another `size` is a different row.
+- In `sport_log`, `kcal` is the **total** burnt during the session, basal included, and `start` is when it began. `intensity` is `low` (the session felt easier: −20 % on the activity's rate), `high` (harder: +20 %) or empty (its average).
 - `activities.kcal_per_hour` is also a total, basal included, and an **average**: activity names are plain (`Cycling`, not `Cycling 18 km/h`). `met` = `kcal_per_hour` ÷ `weight_kg` (3 decimals): the app keeps it so that a new weight rescales every activity (`kcal_per_hour` = round(`met` × `weight_kg`)). **Never show a MET to the user or ask for one**: talk in kcal per hour. Whenever you write a `kcal_per_hour` (new activity or a changed rate), write its `met` with it.
 - `settings.maintenance_kcal` is a number, or `auto`: then it is the estimate from the profile (section 8).
 - The app only offers times on the half hour (13:00, 13:30). Use half hours too: "just now" at 13:12 → `13:00:00`.
@@ -85,9 +86,10 @@ with `ops.json`:
    - amount: as stated ("2 croissants", "a slice" → units; "80 g" → grams), otherwise its usual amount;
    - units of a `g` food need its `unit_g`; if it has none, ask the weight (and offer to save it as `unit_g`) or log grams;
    - totals: for grams, values × grams / 100; for units of a `g` food, values × quantity × `unit_g` / 100; for a `unit` food, values × quantity;
+   - a portion in units the user calls big or small ("a big plate", "a small bowl"): totals × 1.2 with `size` `high`, or × 0.8 with `size` `low`;
    - `food_id` = the food's id, `food` = its name, `unit` = `g` or `unit`.
 3. If not in `foods`, **create the food first**, never a log row with typed-in totals: a `foods` row with kcal, protein and fibre **per 100 g** from the label or general knowledge, its `unit_g` when it comes in units, and its `tags` (section 5c). Say which values are estimates. Then log it as in step 2.
-4. **Merge**: if `food_log` already has a row with the same `food_id`, `unit` and `datetime`, `put` that row with the summed quantity and totals instead of adding one.
+4. **Merge**: if `food_log` already has a row with the same `food_id`, `unit`, `size` and `datetime`, `put` that row with the summed quantity and totals instead of adding one.
 5. Confirm, for example: `2026-12-03T13:00:00 — Croissant ×2 (110 g) — 462 kcal, P 9 Fi 2.6. OK?`
 6. One POST with one `put` per row.
 
@@ -108,11 +110,11 @@ The app's *Add food* window shows ★ Favourites, then one button per tag found 
 - To refine (rename, merge, split, retag), READ, propose the new tag of each food as a table, and after the user agrees, one `put` per changed food with only `id` and `tags`.
 
 ## 6. Adding sport
-Resolve `start` (on the half hour) and `minutes`; `kcal` always follows: `kcal_per_hour` × minutes / 60, × 0.85 if the user says it was an easy session (`intensity` `low`), × 1.15 if hard (`high`), and `activity_id` is the activity's id. Never put a speed or intensity in an activity's name: use the session's `intensity`. If the activity is not in `activities`, create it first: `kcal_per_hour` = round(MET × `weight_kg` from `settings`), with the MET from the Compendium of Physical Activities, and `met` = `kcal_per_hour` ÷ `weight_kg` (3 decimals). Tell the user the kcal per hour, and that it is an estimate; not the MET. If only an end ("I just ran 45 min") is known, `start` = end − duration. Confirm, then `put` into `sport_log`.
+Resolve `start` (on the half hour) and `minutes`; `kcal` always follows: `kcal_per_hour` × minutes / 60, × 0.8 if the user says it was an easy session (`intensity` `low`), × 1.2 if hard (`high`), and `activity_id` is the activity's id. Never put a speed or intensity in an activity's name: use the session's `intensity`. If the activity is not in `activities`, create it first: `kcal_per_hour` = round(MET × `weight_kg` from `settings`), with the MET from the Compendium of Physical Activities, and `met` = `kcal_per_hour` ÷ `weight_kg` (3 decimals). Tell the user the kcal per hour, and that it is an estimate; not the MET. If only an end ("I just ran 45 min") is known, `start` = end − duration. Confirm, then `put` into `sport_log`.
 
 ## 7. Deleting and editing
 - **Delete:** fresh READ → find the candidates → list them with id, datetime, name, quantity and kcal → if more than one could match, ask → confirm → `del`.
-- **Edit:** fresh READ → `put` with the same id and only the changed columns. When the quantity changes, rescale the totals: new = old × new_amount / old_amount (in grams when the unit changes between `g` and `unit`). Same for sport: kcal = old kcal × new minutes / old minutes (and × 1.15 / 0.85 or back when the intensity changes). If the edited row now has the same food, unit and datetime as another, merge them (section 5, step 4) and `del` the edited one.
+- **Edit:** fresh READ → `put` with the same id and only the changed columns. When the quantity changes, rescale the totals: new = old × new_amount / old_amount (in grams when the unit changes between `g` and `unit`). Same for sport: kcal = old kcal × new minutes / old minutes (and × 1.2 / 0.8 or back when the intensity changes; the same for a food's `size`). If the edited row now has the same food, unit and datetime as another, merge them (section 5, step 4) and `del` the edited one.
 
 ## 8. Reading and analysis
 - Filter by app day (04:00 → 04:00), name, and so on, after the READ.

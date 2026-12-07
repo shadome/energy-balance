@@ -635,8 +635,8 @@ fn on_click(e: web_sys::Event) {
                 fire_input(&i);
             }
         }
-        "int" => {
-            // The intensity buttons of the sport form: one pressed, its value in the hidden f-int.
+        "vary" => {
+            // The three buttons of an intensity or a portion size: one pressed, its value in the hidden input data-id.
             if let Some(seg) = a.parent_element() {
                 if let Ok(list) = seg.query_selector_all("button") {
                     for i in 0..list.length() {
@@ -646,7 +646,7 @@ fn on_click(e: web_sys::Event) {
                     }
                 }
             }
-            if let Some(i) = input_el("f-int") {
+            if let Some(i) = input_el(&id) {
                 i.set_value(&v);
                 fire_input(&i);
             }

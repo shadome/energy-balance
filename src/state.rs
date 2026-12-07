@@ -121,6 +121,11 @@ fn f(form: &Form, k: &str) -> String {
     form.get(k).map(|s| s.trim().to_string()).unwrap_or_default()
 }
 
+/// The portion size of the log form: smaller or bigger only for a count of units, grams being exact.
+fn entry_size(form: &Form, measure: &str) -> Vary {
+    if norm_measure(measure) == UNIT { Vary::parse(&f(form, "f-size")) } else { Vary::Normal }
+}
+
 fn fnum(form: &Form, k: &str) -> Result<f64, String> {
     let s = f(form, k);
     if s.is_empty() {
@@ -326,16 +331,17 @@ impl State {
             food: food.name.clone(),
             qty,
             unit: measure.to_string(),
+            size: Vary::Normal,
             n: food.nutr_for(qty, measure),
         };
         self.put_entry(e)
     }
 
-    /// Saves a log entry. One of the same food, counted the same way at the same time, takes it in
-    /// instead: a croissant ×1 at 08:00 logged again makes one croissant ×2. Returns the entry kept.
+    /// Saves a log entry. One of the same food, counted the same way at the same time (and the same portion
+    /// size), takes it in instead: a croissant ×1 at 08:00 logged again makes one croissant ×2. Returns the entry kept.
     fn put_entry(&mut self, e: FoodEntry) -> (FoodEntry, Vec<Op>) {
         let same = |o: &FoodEntry| {
-            o.id != e.id && o.at == e.at && o.unit == e.unit && if e.is_one_off() { o.is_one_off() && o.food == e.food } else { o.food_id == e.food_id }
+            o.id != e.id && o.at == e.at && o.unit == e.unit && o.size == e.size && if e.is_one_off() { o.is_one_off() && o.food == e.food } else { o.food_id == e.food_id }
         };
         match self.data.food_log.iter().find(|o| same(o)).cloned() {
             Some(o) => {
@@ -518,23 +524,26 @@ impl State {
                     out.push(Live::Value("f-date", time::fmt_date(s.div_euclid(DAY))));
                     out.push(Live::Value("f-time", time::fmt_hm(s)));
                 }
-                if let Some(k) = self.sport_kcal(id.as_deref(), &activity_id, min, Intensity::parse(&f(form, "f-int"))) {
+                if let Some(k) = self.sport_kcal(id.as_deref(), &activity_id, min, Vary::parse(&f(form, "f-int"))) {
                     out.push(Live::Html("f-prev", crate::view::sport_line(k, min)));
                 }
             }
-            Some(Dlg::Entry { id, food_id }) if field == "f-qty" || field == "f-qu" => {
+            Some(Dlg::Entry { id, food_id }) if ["f-qty", "f-qu", "f-size"].contains(&field) => {
                 let mut qty = fnum(form, "f-qty").unwrap_or(0.0);
                 let measure = if form.contains_key("f-qu") { f(form, "f-qu") } else { self.qu_prev.clone() };
+                let mut size = entry_size(form, &measure);
                 if field == "f-qu" && measure != self.qu_prev {
-                    // Same amount of food, counted the new way: ×2 croissants become 110 g.
+                    // Same amount of food, counted the new way: ×2 croissants become 110 g, ×1 bigger 66 g.
                     let food = self.data.food(&food_id);
                     if let Some((a, b)) = food.and_then(|f| Some((f.size_of(&self.qu_prev)?, f.size_of(&measure)?))) {
-                        qty = round_qty(qty * a / b, &measure);
+                        qty = round_qty(qty * a / b * entry_size(form, &self.qu_prev).factor(), &measure);
                     }
                     out.push(Live::Html("f-qbox", crate::view::qty_box(qty, &measure)));
+                    size = Vary::Normal;
+                    out.push(Live::Html("f-sizebox", crate::view::size_field(size, &measure)));
                     self.qu_prev = measure.clone();
                 }
-                if let Some(n) = self.entry_nutr(id.as_deref(), &food_id, qty, &measure) {
+                if let Some(n) = self.entry_nutr(id.as_deref(), &food_id, qty, &measure, size) {
                     out.push(Live::Html("f-prev", crate::view::nutr_line(&n)));
                 }
             }
@@ -554,7 +563,7 @@ impl State {
 
     /// Kcal of `minutes` of a logged session (at its own rate, its intensity taken out) or of a dictionary
     /// activity, at `intensity`.
-    pub fn sport_kcal(&self, id: Option<&str>, activity_id: &str, minutes: f64, intensity: Intensity) -> Option<f64> {
+    pub fn sport_kcal(&self, id: Option<&str>, activity_id: &str, minutes: f64, intensity: Vary) -> Option<f64> {
         if let Some(e) = id.and_then(|id| self.data.sport_log.iter().find(|e| e.id == id)) {
             if e.minutes > 0.0 {
                 return Some((e.kcal / e.intensity.factor() * intensity.factor() * minutes / e.minutes).round());
@@ -575,20 +584,22 @@ impl State {
         }
     }
 
-    /// Totals for `qty` × `measure` of a logged entry (rescaled from its own values) or of a dictionary food.
-    pub fn entry_nutr(&self, id: Option<&str>, food_id: &str, qty: f64, measure: &str) -> Option<Nutr> {
+    /// Totals for `qty` × `measure` of a logged entry (rescaled from its own values, its portion size taken
+    /// out) or of a dictionary food, for a portion of `size`.
+    pub fn entry_nutr(&self, id: Option<&str>, food_id: &str, qty: f64, measure: &str, size: Vary) -> Option<Nutr> {
         let food = self.data.food(food_id);
         if let Some(e) = id.and_then(|id| self.data.food_log.iter().find(|e| e.id == id)) {
             if e.qty > 0.0 {
+                let k = size.factor() / e.size.factor();
                 if norm_measure(measure) == e.unit {
-                    return Some(e.n.scale(qty / e.qty));
+                    return Some(e.n.scale(qty / e.qty * k));
                 }
                 let f = food?;
                 let (a, b) = (f.size_of(&e.unit)?, f.size_of(measure)?);
-                return Some(e.n.scale(qty * b / (e.qty * a)));
+                return Some(e.n.scale(qty * b / (e.qty * a) * k));
             }
         }
-        food.map(|f| f.nutr_for(qty, measure))
+        food.map(|f| f.nutr_for(qty, measure).scale(size.factor()))
     }
 
     /// Fills the open food dialog from an Open Food Facts result.
@@ -639,10 +650,11 @@ impl State {
                     m if m.is_empty() => self.entry_measures(id.as_deref(), &food_id).1,
                     m => norm_measure(&m),
                 };
-                let n = self.entry_nutr(id.as_deref(), &food_id, qty, &measure).ok_or("This food is no longer in the list")?;
+                let size = entry_size(form, &measure);
+                let n = self.entry_nutr(id.as_deref(), &food_id, qty, &measure, size).ok_or("This food is no longer in the list")?;
                 let is_new = id.is_none();
                 let e = match id.as_deref().and_then(|id| self.data.food_log.iter().find(|e| e.id == id)) {
-                    Some(old) => FoodEntry { at, qty, n, unit: measure, ..old.clone() },
+                    Some(old) => FoodEntry { at, qty, n, unit: measure, size, ..old.clone() },
                     None => {
                         let food = self.data.food(&food_id).ok_or("This food is no longer in the list")?.clone();
                         FoodEntry {
@@ -652,6 +664,7 @@ impl State {
                             food: food.name.clone(),
                             qty,
                             unit: measure,
+                            size,
                             n,
                         }
                     }
@@ -659,7 +672,8 @@ impl State {
                 let before = e.qty;
                 let (e, undo) = self.put_entry(e);
                 if is_new || e.qty != before {
-                    let text = format!("{} {} · {} kcal", e.food, measure_label(e.qty, &e.unit), crate::html::kc(e.n.kcal));
+                    let size = if e.size == Vary::Normal { String::new() } else { format!(" {}", e.size.pct()) };
+                    let text = format!("{} {}{size} · {} kcal", e.food, measure_label(e.qty, &e.unit), crate::html::kc(e.n.kcal));
                     self.toast(text, undo, Some(Dlg::Entry { id: Some(e.id.clone()), food_id: e.food_id.clone() }));
                 }
             }
@@ -669,7 +683,7 @@ impl State {
                     return Err("Duration?".into());
                 }
                 let start = fat(form)?;
-                let intensity = Intensity::parse(&f(form, "f-int"));
+                let intensity = Vary::parse(&f(form, "f-int"));
                 let kcal = self.sport_kcal(id.as_deref(), &activity_id, minutes, intensity).ok_or("This activity is no longer in the list")?;
                 let old = id.as_deref().and_then(|id| self.data.sport_log.iter().find(|e| e.id == id)).cloned();
                 let e = match old {
@@ -988,6 +1002,17 @@ mod tests {
         s.save(&form(&[("f-min", "30"), ("f-date", "2026-12-01"), ("f-time", "10:00")])).unwrap();
         assert_eq!(s.data.sport_log[0].kcal, 350.0);
         assert_eq!(s.data.sport_log[0].minutes, 30.0);
+        // Harder than usual: +20 %; easier: −20 %, the harder one's +20 % taken out.
+        let id = s.data.sport_log[0].id.clone();
+        s.open(Dlg::Sport { id: Some(id), activity_id: "run".into() });
+        let lv = s.live(&form(&[("f-min", "30"), ("f-int", "high")]), "f-int");
+        assert!(lv.contains(&Live::Html("f-prev", crate::view::sport_line(420.0, 30.0))));
+        s.save(&form(&[("f-min", "30"), ("f-int", "high"), ("f-date", "2026-12-01"), ("f-time", "10:00")])).unwrap();
+        assert_eq!((s.data.sport_log[0].kcal, s.data.sport_log[0].intensity), (420.0, Vary::High));
+        let id = s.data.sport_log[0].id.clone();
+        s.open(Dlg::Sport { id: Some(id), activity_id: "run".into() });
+        s.save(&form(&[("f-min", "30"), ("f-int", "low"), ("f-date", "2026-12-01"), ("f-time", "10:00")])).unwrap();
+        assert_eq!(s.data.sport_log[0].kcal, 280.0);
     }
 
     #[test]
@@ -1067,6 +1092,43 @@ mod tests {
         assert_eq!(s.data.food_log.iter().find(|e| e.unit == "g").unwrap().n.kcal, 137.0);
         // − / +: one unit at a time, down to half a unit.
         assert_eq!([step_qty(1.0, 1.0), step_qty(1.5, 1.0), step_qty(0.5, 1.0), step_qty(2.5, -1.0), step_qty(1.0, -1.0), step_qty(0.5, -1.0)], [2.0, 2.0, 1.0, 2.0, 0.5, 0.5]);
+    }
+
+    #[test]
+    fn portion_size() {
+        let mut s = state();
+        // A baguette, bigger than usual: +20 %, shown in the toast.
+        s.quick_food("bag");
+        let id = s.data.food_log[0].id.clone();
+        s.open(Dlg::Entry { id: Some(id.clone()), food_id: "bag".into() });
+        let lv = s.live(&form(&[("f-qty", "1"), ("f-qu", "unit"), ("f-size", "high")]), "f-size");
+        assert!(lv.iter().any(|l| matches!(l, Live::Html("f-prev", h) if h.contains("822"))), "{lv:?}");
+        s.save(&form(&[("f-qty", "1"), ("f-qu", "unit"), ("f-size", "high"), ("f-date", "2026-12-01"), ("f-time", "12:00")])).unwrap();
+        let e = s.data.food_log[0].clone();
+        assert_eq!((e.qty, e.size, e.n.kcal), (1.0, Vary::High, 822.0));
+        // Edited, its own values are rescaled with the bigger size taken out: 2 smaller ones.
+        s.open(Dlg::Entry { id: Some(id.clone()), food_id: "bag".into() });
+        s.save(&form(&[("f-qty", "2"), ("f-qu", "unit"), ("f-size", "low"), ("f-date", "2026-12-01"), ("f-time", "12:00")])).unwrap();
+        assert_eq!((s.data.food_log[0].size, s.data.food_log[0].n.kcal), (Vary::Low, 1096.0));
+        // Counted in grams, a smaller baguette is its weight: 2 × 250 g × 0.8, and the portion buttons go.
+        s.open(Dlg::Entry { id: Some(id.clone()), food_id: "bag".into() });
+        let lv = s.live(&form(&[("f-qty", "2"), ("f-qu", "g"), ("f-size", "low")]), "f-qu");
+        assert!(lv.iter().any(|l| matches!(l, Live::Html("f-qbox", h) if h.contains(r#"value="400""#))), "{lv:?}");
+        assert!(lv.contains(&Live::Html("f-sizebox", String::new())));
+        assert!(lv.iter().any(|l| matches!(l, Live::Html("f-prev", h) if h.contains("1096"))), "{lv:?}");
+        s.save(&form(&[("f-qty", "400"), ("f-qu", "g"), ("f-size", "low"), ("f-date", "2026-12-01"), ("f-time", "12:00")])).unwrap();
+        assert_eq!((s.data.food_log[0].size, s.data.food_log[0].n.kcal), (Vary::Normal, 1096.0));
+        // Back to units: the usual size again.
+        s.open(Dlg::Entry { id: Some(id.clone()), food_id: "bag".into() });
+        let lv = s.live(&form(&[("f-qty", "400"), ("f-qu", "unit")]), "f-qu");
+        assert!(lv.iter().any(|l| matches!(l, Live::Html("f-sizebox", h) if h.contains(r#"id="f-size""#))));
+        // A usual and a bigger one at the same time stay two entries.
+        s.open(Dlg::Entry { id: None, food_id: "bag".into() });
+        s.save(&form(&[("f-qty", "1"), ("f-qu", "unit"), ("f-date", "2026-12-01"), ("f-time", "13:00")])).unwrap();
+        s.open(Dlg::Entry { id: None, food_id: "bag".into() });
+        s.save(&form(&[("f-qty", "1"), ("f-qu", "unit"), ("f-size", "high"), ("f-date", "2026-12-01"), ("f-time", "13:00")])).unwrap();
+        assert_eq!(s.data.food_log.len(), 3);
+        assert!(s.toast.as_ref().unwrap().text.contains("Baguette ×1 +20 % · 822 kcal"), "{:?}", s.toast);
     }
 
     #[test]

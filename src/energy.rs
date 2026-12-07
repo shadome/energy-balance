@@ -233,6 +233,7 @@ mod tests {
                 food: "x".into(),
                 qty: 1.0,
                 unit: "pc".into(),
+                size: Default::default(),
                 n: Nutr { kcal, ..Nutr::default() },
             });
         }

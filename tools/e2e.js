@@ -162,9 +162,11 @@ function seed() {
   await page.click('#dlg [data-a=step][data-v="1"]');
   assert.strictEqual(await page.inputValue('#f-qty'), '2');
   assert.ok((await text('#f-prev')).includes('1370'), await text('#f-prev'));
+  assert.strictEqual(await page.locator('#dlg #f-size').count(), 1, 'a count of units can be smaller or bigger');
   await page.selectOption('#f-qu', 'g');
   assert.strictEqual(await page.inputValue('#f-qty'), '500', 'same amount, in grams');
   assert.strictEqual(await page.locator('#dlg [data-a=step]').count(), 0);
+  assert.strictEqual(await page.locator('#dlg #f-size').count(), 0, 'grams are exact: no portion size');
   await page.selectOption('#f-qu', 'unit');
   assert.strictEqual(await page.inputValue('#f-qty'), '2');
   await page.click('#dlg [data-a=step][data-v="-1"]');
@@ -184,6 +186,20 @@ function seed() {
   const bags = db.food_log.filter((x) => x.food === 'Baguette');
   assert.deepStrictEqual(bags.map((x) => [x.quantity, x.unit, x.kcal]), [[2, 'unit', 1370]]);
   assert.ok((await text('.log')).includes('×2'));
+  // A portion bigger than usual: +20 %, and its own entry.
+  await page.click('[data-a=add-food]');
+  await page.click('#ptags [data-v=bread]');
+  await page.click('#plist [data-a=pick][data-id=bag]');
+  assert.strictEqual(await page.getAttribute('#dlg [data-a=vary][data-v=""]', 'aria-pressed'), 'true', 'usual by default');
+  await page.click('#dlg [data-a=vary][data-v=high]');
+  assert.strictEqual(await page.inputValue('#f-size'), 'high');
+  assert.ok((await text('#f-prev')).includes('822'), await text('#f-prev'));
+  await shot('03c-portion');
+  await save();
+  await synced();
+  assert.ok((await text('.toast')).includes('Baguette ×1 +20 % · 822'), await text('.toast'));
+  assert.deepStrictEqual(db.food_log.filter((x) => x.food === 'Baguette').map((x) => [x.quantity, x.kcal, x.size]), [[2, 1370, ''], [1, 822, 'high']]);
+  assert.ok((await text('.log')).includes('+20 %'));
 
   // 4. The search covers every food, by name or tag, and offers to create what it does not find.
   await page.click('[data-a=add-food]');
@@ -218,15 +234,15 @@ function seed() {
   await page.fill('#f-min', '60');
   assert.strictEqual(await page.inputValue('#f-time'), '13:00', 'start no longer prefilled once edited');
   assert.ok((await text('#f-prev')).includes('720'));
-  await page.click('#dlg [data-a=int][data-v=high]');
-  assert.ok((await text('#f-prev')).includes('828'), 'a harder session: +15 %');
-  assert.strictEqual(await page.getAttribute('#dlg [data-a=int][data-v=high]', 'aria-pressed'), 'true');
+  await page.click('#dlg [data-a=vary][data-v=high]');
+  assert.ok((await text('#f-prev')).includes('864'), 'a harder session: +20 %');
+  assert.strictEqual(await page.getAttribute('#dlg [data-a=vary][data-v=high]', 'aria-pressed'), 'true');
   await shot('03-sport-dialog');
   await save();
   await page.waitForSelector('.sl [data-a=sport]');
   await synced();
-  assert.ok(db.sport_log.some((x) => x.activity === 'Run' && x.minutes === 60 && x.kcal === 828 && x.intensity === 'high'));
-  assert.ok((await text('.sl')).includes('+15 %'));
+  assert.ok(db.sport_log.some((x) => x.activity === 'Run' && x.minutes === 60 && x.kcal === 864 && x.intensity === 'high'));
+  assert.ok((await text('.sl')).includes('+20 %'));
 
   // 6. Something new from the Add window: a food (in the tag browsed, with a unit weight) or an activity,
   //    then its amount, then logged.

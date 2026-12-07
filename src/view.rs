@@ -140,10 +140,11 @@ fn day_view(st: &State) -> String {
     for e in entries {
         w!(
             o,
-            r#"<button type="button" class="lr" data-a="entry" data-id="{}"><span class="t">{}</span><span class="n">{}</span><span class="q">{}</span><span class="k">{}</span><span class="m">{}·{}</span></button>"#,
+            r#"<button type="button" class="lr" data-a="entry" data-id="{}"><span class="t">{}</span><span class="n">{}{}</span><span class="q">{}</span><span class="k">{}</span><span class="m">{}·{}</span></button>"#,
             esc(&e.id),
             time::fmt_hm(e.at),
             esc(&e.food),
+            vary_tag(e.size),
             if e.is_one_off() && e.unit == UNIT && e.qty == 1.0 { String::new() } else { measure_label(e.qty, &e.unit) },
             kc(e.n.kcal),
             gr(e.n.protein),
@@ -166,10 +167,7 @@ fn day_view(st: &State) -> String {
     }
     for e in sports {
         let extra = energy::sport_extra(&d.settings, e);
-        let tag = match e.intensity {
-            Intensity::Normal => String::new(),
-            i => format!(r#" <i class="int {}">{}</i>"#, i.code(), if i == Intensity::High { "+15 %" } else { "−15 %" }),
-        };
+        let tag = vary_tag(e.intensity);
         w!(
             o,
             r#"<button type="button" class="lr" data-a="sport" data-id="{}"><span class="t">{}</span><span class="n">{}{tag}</span><span class="q">{}</span><span class="k">{}</span><span class="m">+{}</span></button>"#,
@@ -411,7 +409,7 @@ fn sport_view(st: &State) -> String {
     o.push_str("</div></div>");
     w!(
         o,
-        r#"<p class="note">kcal/h: the average burnt in an hour of it, basal included (the day only adds the part above basal), at your weight ({} kg, ⚙). A session can be logged 15 % lower or higher.</p>"#,
+        r#"<p class="note">kcal/h: the average burnt in an hour of it, basal included (the day only adds the part above basal), at your weight ({} kg, ⚙). A session can be logged 20 % lower or higher.</p>"#,
         fmt_qty(st.data.settings.weight)
     );
     o
@@ -634,7 +632,9 @@ pub fn dialog(st: &State) -> String {
                 );
             }
             o.push_str("</div>");
-            let n = st.entry_nutr(id.as_deref(), food_id, qty, &measure).unwrap_or_default();
+            let size = old.map(|e| e.size).unwrap_or_default();
+            w!(o, r#"<div id="f-sizebox">{}</div>"#, size_field(size, &measure));
+            let n = st.entry_nutr(id.as_deref(), food_id, qty, &measure, size).unwrap_or_default();
             w!(o, r#"<p class="prev" id="f-prev">{}</p>"#, nutr_line(&n));
             o.push_str(r#"<p class="note">The values follow the quantity. To change them, edit the food in the Foods tab.</p>"#);
             o.push_str(&dlg_foot(old.is_some(), "Save"));
@@ -654,11 +654,7 @@ pub fn dialog(st: &State) -> String {
             o.push_str(&when_fields(start, "Start"));
             o.push_str("</div>");
             let int = old.map(|e| e.intensity).unwrap_or_default();
-            o.push_str(r#"<div class="fg"><div class="fl">Intensity<div class="seg">"#);
-            for i in Intensity::ALL {
-                w!(o, r#"<button type="button" data-a="int" data-v="{}" aria-pressed="{}">{}</button>"#, i.code(), i == int, i.label());
-            }
-            w!(o, r#"</div><input type="hidden" id="f-int" data-i="f-int" value="{}"></div></div>"#, int.code());
+            o.push_str(&vary_field("f-int", "Intensity", ["Low", "Normal", "Extra"], int));
             let k = st.sport_kcal(id.as_deref(), activity_id, mins, int).unwrap_or(0.0);
             w!(o, r#"<p class="prev" id="f-prev">{}</p>"#, sport_line(k, mins));
             o.push_str(r#"<p class="note">Start follows “now − duration” until you change it. The kcal follow the duration at the activity's average rate; Low or Extra when the session felt easier or harder than usual.</p>"#);
@@ -723,7 +719,7 @@ pub fn dialog(st: &State) -> String {
             let at = |met: f64| kc((met * wt).round());
             w!(
                 o,
-                r#"<p class="note">The average burnt in an hour of it, basal included, at your weight ({} kg, ⚙): it follows when your weight changes. Name it plainly (Cycling, not Cycling 18 km/h): a session can be logged 15 % lower or higher. Averages at {} kg: walking {}, cycling {}, swimming {}, badminton {}, running {}.</p>"#,
+                r#"<p class="note">The average burnt in an hour of it, basal included, at your weight ({} kg, ⚙): it follows when your weight changes. Name it plainly (Cycling, not Cycling 18 km/h): a session can be logged 20 % lower or higher. Averages at {} kg: walking {}, cycling {}, swimming {}, badminton {}, running {}.</p>"#,
                 fmt_qty(wt),
                 fmt_qty(wt),
                 at(3.5),
@@ -810,6 +806,33 @@ pub fn food_amount(unit: Unit, unit_g: f64, dq: f64, units: bool) -> String {
         measure_options(unit_g > 0.0, units)
     );
     o
+}
+
+/// Three buttons for an amount next to its average (−20 %, the average, +20 %), the choice in the hidden `id`.
+fn vary_field(id: &str, label: &str, names: [&str; 3], v: Vary) -> String {
+    let mut o = format!(r#"<div class="fg"><div class="fl">{label}<div class="seg">"#);
+    for (i, name) in Vary::ALL.into_iter().zip(names) {
+        let pct = if i == Vary::Normal { String::new() } else { format!(" {}", i.pct()) };
+        w!(o, r#"<button type="button" data-a="vary" data-id="{id}" data-v="{}" aria-pressed="{}">{name}{pct}</button>"#, i.code(), i == v);
+    }
+    w!(o, r#"</div><input type="hidden" id="{id}" data-i="{id}" value="{}"></div></div>"#, v.code());
+    o
+}
+
+/// The portion of the log form, smaller or bigger than usual: only for a count of units (grams are exact).
+pub fn size_field(size: Vary, measure: &str) -> String {
+    if norm_measure(measure) != UNIT {
+        return String::new();
+    }
+    vary_field("f-size", "Portion", ["Smaller", "Usual", "Bigger"], size)
+}
+
+/// " −20 %" or " +20 %" after a logged session or portion off its average.
+fn vary_tag(v: Vary) -> String {
+    if v == Vary::Normal {
+        return String::new();
+    }
+    format!(r#" <i class="int {}">{}</i>"#, v.code(), v.pct())
 }
 
 /// The quantity of the log form: − and + around it when it counts units.
@@ -951,6 +974,10 @@ mod tests {
         st.open(Dlg::Sport { id: None, activity_id: "a".into() });
         let h = dialog(&st);
         assert!(h.contains(r#"data-v="low""#) && h.contains(r#"data-v="high""#) && h.contains(r#"id="f-int""#));
+        assert!(h.contains("Extra +20 %") && h.contains(r#"data-a="vary" data-id="f-int""#));
         assert!(toast(&st).contains("Undo"));
+        // A portion is smaller or bigger only when counted in units.
+        assert!(size_field(Vary::High, "unit").contains(r#"data-id="f-size" data-v="high" aria-pressed="true">Bigger +20 %"#));
+        assert_eq!(size_field(Vary::Normal, "g"), "");
     }
 }

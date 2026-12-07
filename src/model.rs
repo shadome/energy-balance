@@ -379,6 +379,8 @@ pub struct FoodEntry {
     pub qty: f64,
     /// "g" or "unit".
     pub unit: String,
+    /// A portion smaller or bigger than usual, already in `n`; only for a count of units.
+    pub size: Vary,
     pub n: Nutr,
 }
 
@@ -396,13 +398,14 @@ impl FoodEntry {
             food: text(r, "food"),
             qty: num(r, "quantity"),
             unit: norm_measure(&text(r, "unit")),
+            size: Vary::parse(&text(r, "size")),
             n: Nutr::read(r),
         })
     }
     pub fn to_row(&self) -> Row {
         let mut r = obj(json!({
             "id": self.id, "datetime": time::fmt_dt(self.at), "food_id": self.food_id, "food": self.food,
-            "quantity": r2(self.qty), "unit": self.unit,
+            "quantity": r2(self.qty), "unit": self.unit, "size": self.size.code(),
         }));
         self.n.write(&mut r);
         r
@@ -412,44 +415,46 @@ impl FoodEntry {
     }
 }
 
-/// How a session felt next to the activity's average: its kcal are 15 % lower or higher.
+/// A sport session or a portion next to the average: 20 % less, the average, or 20 % more. A session felt
+/// easier or harder; a meal counted in units was smaller or bigger than its usual size.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Intensity {
+pub enum Vary {
     Low,
     #[default]
     Normal,
     High,
 }
 
-impl Intensity {
-    pub const ALL: [Intensity; 3] = [Intensity::Low, Intensity::Normal, Intensity::High];
+impl Vary {
+    pub const ALL: [Vary; 3] = [Vary::Low, Vary::Normal, Vary::High];
     pub fn factor(self) -> f64 {
         match self {
-            Intensity::Low => 0.85,
-            Intensity::Normal => 1.0,
-            Intensity::High => 1.15,
+            Vary::Low => 0.8,
+            Vary::Normal => 1.0,
+            Vary::High => 1.2,
         }
     }
-    /// As kept in `sport_log.intensity`: "low", "high", or empty.
+    /// As kept in `sport_log.intensity` and `food_log.size`: "low", "high", or empty.
     pub fn code(self) -> &'static str {
         match self {
-            Intensity::Low => "low",
-            Intensity::Normal => "",
-            Intensity::High => "high",
+            Vary::Low => "low",
+            Vary::Normal => "",
+            Vary::High => "high",
         }
     }
-    pub fn parse(s: &str) -> Intensity {
+    pub fn parse(s: &str) -> Vary {
         match s.trim().to_lowercase().as_str() {
-            "low" => Intensity::Low,
-            "high" => Intensity::High,
-            _ => Intensity::Normal,
+            "low" => Vary::Low,
+            "high" => Vary::High,
+            _ => Vary::Normal,
         }
     }
-    pub fn label(self) -> &'static str {
+    /// "−20 %", "" or "+20 %".
+    pub fn pct(self) -> &'static str {
         match self {
-            Intensity::Low => "Low −15 %",
-            Intensity::Normal => "Normal",
-            Intensity::High => "Extra +15 %",
+            Vary::Low => "−20 %",
+            Vary::Normal => "",
+            Vary::High => "+20 %",
         }
     }
 }
@@ -463,7 +468,7 @@ pub struct SportEntry {
     pub activity_id: String,
     pub activity: String,
     pub kcal: f64,
-    pub intensity: Intensity,
+    pub intensity: Vary,
 }
 
 impl SportEntry {
@@ -480,7 +485,7 @@ impl SportEntry {
             activity_id: text(r, "activity_id"),
             activity: text(r, "activity"),
             kcal: num(r, "kcal"),
-            intensity: Intensity::parse(&text(r, "intensity")),
+            intensity: Vary::parse(&text(r, "intensity")),
         })
     }
     pub fn to_row(&self) -> Row {
@@ -870,9 +875,13 @@ mod tests {
             food: "Rice".into(),
             qty: 250.0,
             unit: "g".into(),
+            size: Vary::Normal,
             n: Nutr { kcal: 325.0, protein: 6.75, fibre: 1.0 },
         };
         assert_eq!(FoodEntry::from_row(&e.to_row()).unwrap(), e);
+        let big = FoodEntry { unit: UNIT.into(), qty: 1.0, size: Vary::High, ..e.clone() };
+        assert_eq!(text(&big.to_row(), "size"), "high");
+        assert_eq!(FoodEntry::from_row(&big.to_row()).unwrap(), big);
         assert_eq!(text(&e.to_row(), "datetime"), "2026-12-01T08:00:00");
     }
 

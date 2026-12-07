@@ -217,6 +217,8 @@ svg{display:block}
 .df{position:sticky;bottom:0;z-index:2;background:var(--bg);display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:6px;margin-top:auto;
   padding:8px 0 calc(8px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--line)}
 .df .btn{height:44px}
+.df.four{grid-template-columns:1fr 1.25fr 1fr 1fr}
+.df.four .btn{padding:0 2px;font-size:15px;letter-spacing:.04em;white-space:nowrap}
 /* The food list (the Foods tab, the Add window): search and tags stay, the list scrolls. */
 .dlgf:has(.plist){overflow:hidden}
 .dlg .toolbar{margin:2px 0 0}

@@ -553,6 +553,14 @@ fn dlg_foot(can_delete: bool, save: &str) -> String {
     )
 }
 
+/// The foot of a logged food or session: also Again, which logs it once more now.
+fn log_foot(logged: bool) -> String {
+    if !logged {
+        return dlg_foot(false, "Save");
+    }
+    r#"<p class="err" id="f-err"></p><div class="df four"><button type="button" class="btn del" data-a="delete">Delete</button><button type="button" class="btn" data-a="again">Again now</button><button type="button" class="btn" data-a="close">Cancel</button><button class="btn primary">Save</button></div>"#.into()
+}
+
 fn when_fields(t: time::Min, label: &str) -> String {
     format!(
         r#"<label class="fl w2">{label} date<input id="f-date" data-i="f-date" type="date" value="{}"></label>{}"#,
@@ -637,7 +645,7 @@ pub fn dialog(st: &State) -> String {
             let n = st.entry_nutr(id.as_deref(), food_id, qty, &measure, size).unwrap_or_default();
             w!(o, r#"<p class="prev" id="f-prev">{}</p>"#, nutr_line(&n));
             o.push_str(r#"<p class="note">The values follow the quantity. To change them, edit the food in the Foods tab.</p>"#);
-            o.push_str(&dlg_foot(old.is_some(), "Save"));
+            o.push_str(&log_foot(old.is_some()));
         }
         Dlg::Sport { id, activity_id } => {
             let old = id.as_deref().and_then(|id| data.sport_log.iter().find(|e| e.id == id));
@@ -648,8 +656,8 @@ pub fn dialog(st: &State) -> String {
             o.push_str(&dlg_head(&title));
             w!(
                 o,
-                r#"<div class="fg"><label class="fl w2">Duration<span class="iu"><input id="f-min" data-i="f-min" inputmode="decimal" value="{}"><i>min</i></span></label><span class="w2"></span>"#,
-                field_num(mins, false)
+                r#"<div class="fg"><div class="fl w4">Duration<div class="qbox">{}</div></div>"#,
+                stepper("f-min", mins, "min", 15.0, 15.0)
             );
             o.push_str(&when_fields(start, "Start"));
             o.push_str("</div>");
@@ -658,7 +666,7 @@ pub fn dialog(st: &State) -> String {
             let k = st.sport_kcal(id.as_deref(), activity_id, mins, int).unwrap_or(0.0);
             w!(o, r#"<p class="prev" id="f-prev">{}</p>"#, sport_line(k, mins));
             o.push_str(r#"<p class="note">Start follows “now − duration” until you change it. The kcal follow the duration at the activity's average rate; Low or Extra when the session felt easier or harder than usual.</p>"#);
-            o.push_str(&dlg_foot(old.is_some(), "Save"));
+            o.push_str(&log_foot(old.is_some()));
         }
         Dlg::Food { id, prefill, then_log } => {
             let old = id.as_deref().and_then(|id| data.food(id));
@@ -835,15 +843,21 @@ fn vary_tag(v: Vary) -> String {
     format!(r#" <i class="int {}">{}</i>"#, v.code(), v.pct())
 }
 
-/// The quantity of the log form: − and + around it when it counts units.
+/// A number with − and + around it, so the keyboard is rarely needed: each tap goes to the next multiple of
+/// `step`, and − never below `min`.
+fn stepper(id: &str, value: f64, unit: &str, step: f64, min: f64) -> String {
+    format!(
+        r#"<button type="button" class="stp" data-a="step" data-id="{id}" data-v="-{step}" data-m="{min}" aria-label="{step} {unit} less">−</button><span class="iu"><input id="{id}" data-i="{id}" inputmode="decimal" value="{}"><i>{unit}</i></span><button type="button" class="stp" data-a="step" data-id="{id}" data-v="{step}" data-m="{min}" aria-label="{step} {unit} more">+</button>"#,
+        field_num(value, false)
+    )
+}
+
+/// The quantity of the log form: − and + by one unit (down to half a unit), or by 5 g.
 pub fn qty_box(qty: f64, measure: &str) -> String {
     if measure == UNIT {
-        format!(
-            r#"<button type="button" class="stp" data-a="step" data-v="-1" aria-label="One less">−</button><span class="iu"><input id="f-qty" data-i="f-qty" inputmode="decimal" value="{}"><i>unit</i></span><button type="button" class="stp" data-a="step" data-v="1" aria-label="One more">+</button>"#,
-            field_num(qty, false)
-        )
+        stepper("f-qty", qty, "unit", 1.0, 0.5)
     } else {
-        format!(r#"<span class="iu"><input id="f-qty" data-i="f-qty" inputmode="decimal" value="{}"><i>g</i></span>"#, field_num(qty, false))
+        stepper("f-qty", qty, "g", 5.0, 5.0)
     }
 }
 

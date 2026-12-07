@@ -638,6 +638,30 @@ impl State {
 
     /// Saves the open dialog. Ok(true) closes it; Ok(false) goes on to the dialog now in `dlg`.
     pub fn save(&mut self, form: &Form) -> Result<bool, String> {
+        self.save_as(form, false)
+    }
+
+    /// Logs the open food or sport entry again, as the form shows it, at the current time (today; a session
+    /// ends now): a new entry, the logged one left as it was. Its values come from the logged one, as an edit's do.
+    pub fn again(&mut self, form: &Form) -> Result<bool, String> {
+        let today = self.today();
+        let at = match &self.dlg {
+            Some(Dlg::Entry { id: Some(_), .. }) => time::floor_step(self.now),
+            Some(Dlg::Sport { id: Some(_), .. }) => time::floor_step(self.now - fnum(form, "f-min")?.round() as Min),
+            _ => return Ok(true),
+        };
+        let mut form = form.clone();
+        form.insert("f-date".into(), time::fmt_date(at.div_euclid(DAY)));
+        form.insert("f-time".into(), time::fmt_hm(at));
+        let r = self.save_as(&form, true);
+        if r.is_ok() {
+            self.goto_day(today);
+        }
+        r
+    }
+
+    /// Saves the open dialog; `copy` saves a log entry as a new one instead of changing it.
+    fn save_as(&mut self, form: &Form, copy: bool) -> Result<bool, String> {
         let Some(d) = self.dlg.clone() else { return Ok(true) };
         match d {
             Dlg::Entry { id, food_id } => {
@@ -652,9 +676,10 @@ impl State {
                 };
                 let size = entry_size(form, &measure);
                 let n = self.entry_nutr(id.as_deref(), &food_id, qty, &measure, size).ok_or("This food is no longer in the list")?;
-                let is_new = id.is_none();
-                let e = match id.as_deref().and_then(|id| self.data.food_log.iter().find(|e| e.id == id)) {
-                    Some(old) => FoodEntry { at, qty, n, unit: measure, size, ..old.clone() },
+                let is_new = id.is_none() || copy;
+                let e = match id.as_deref().and_then(|id| self.data.food_log.iter().find(|e| e.id == id)).cloned() {
+                    Some(old) if copy => FoodEntry { id: self.new_id(), at, qty, n, unit: measure, size, ..old },
+                    Some(old) => FoodEntry { at, qty, n, unit: measure, size, ..old },
                     None => {
                         let food = self.data.food(&food_id).ok_or("This food is no longer in the list")?.clone();
                         FoodEntry {
@@ -687,6 +712,7 @@ impl State {
                 let kcal = self.sport_kcal(id.as_deref(), &activity_id, minutes, intensity).ok_or("This activity is no longer in the list")?;
                 let old = id.as_deref().and_then(|id| self.data.sport_log.iter().find(|e| e.id == id)).cloned();
                 let e = match old {
+                    Some(o) if copy => SportEntry { id: String::new(), start, minutes, kcal, intensity, ..o },
                     Some(o) => SportEntry { start, minutes, kcal, intensity, ..o },
                     None => {
                         let a = self.data.activity(&activity_id).ok_or("This activity is no longer in the list")?;
@@ -894,14 +920,17 @@ pub const ALL: &str = "*";
 /// The last choice: the foods without a tag.
 pub const UNTAGGED: &str = "~";
 
-/// The quantity after a tap on − or +: one unit more or less, never below half a unit.
-pub fn step_qty(q: f64, dir: f64) -> f64 {
-    if dir > 0.0 {
-        if q < 1.0 { 1.0 } else { q.floor() + 1.0 }
-    } else if q > 1.0 {
-        (q.ceil() - 1.0).max(1.0)
+/// A number after a tap on − or + (`step` below 0 for −): to the next multiple of the step up or down, so
+/// 1.5 units go to 2 or 1 and 123 g to 125 or 120. − never goes below `min`, and never up.
+pub fn step_by(q: f64, step: f64, min: f64) -> f64 {
+    let s = step.abs();
+    if s == 0.0 {
+        return q;
+    }
+    if step > 0.0 {
+        (((q / s) + 1e-9).floor() + 1.0) * s
     } else {
-        0.5
+        ((((q / s) - 1e-9).ceil() - 1.0) * s).max(min.min(q))
     }
 }
 
@@ -1076,13 +1105,13 @@ mod tests {
         let e = s.data.food_log[0].clone();
         assert_eq!((e.qty, e.unit.as_str(), e.n.kcal), (1.0, "unit", 685.0));
         assert!(s.toast.as_ref().unwrap().text.contains("Baguette ×1"));
-        // Switching to grams keeps the amount of food: 1 baguette = 250 g, and the box loses its − / +.
+        // Switching to grams keeps the amount of food: 1 baguette = 250 g, and − / + go by 5 g instead of a unit.
         s.open(Dlg::Entry { id: Some(e.id.clone()), food_id: "bag".into() });
         assert_eq!(s.qu_prev, "unit");
         let lv = s.live(&form(&[("f-qty", "1"), ("f-qu", "g")]), "f-qu");
-        assert!(lv.iter().any(|l| matches!(l, Live::Html("f-qbox", h) if h.contains(r#"value="250""#) && !h.contains("step"))), "{lv:?}");
+        assert!(lv.iter().any(|l| matches!(l, Live::Html("f-qbox", h) if h.contains(r#"value="250""#) && h.contains(r#"data-v="5" data-m="5""#))), "{lv:?}");
         let lv = s.live(&form(&[("f-qty", "500"), ("f-qu", "unit")]), "f-qu");
-        assert!(lv.iter().any(|l| matches!(l, Live::Html("f-qbox", h) if h.contains(r#"value="2""#) && h.contains(r#"data-a="step""#))));
+        assert!(lv.iter().any(|l| matches!(l, Live::Html("f-qbox", h) if h.contains(r#"value="2""#) && h.contains(r#"data-v="1" data-m="0.5""#))));
         s.save(&form(&[("f-qty", "3"), ("f-qu", "unit"), ("f-date", "2026-12-01"), ("f-time", "12:00")])).unwrap();
         let e = &s.data.food_log[0];
         assert_eq!((e.qty, e.unit.as_str(), e.n.kcal), (3.0, "unit", 2055.0));
@@ -1091,7 +1120,13 @@ mod tests {
         s.save(&form(&[("f-qty", "50"), ("f-qu", "g"), ("f-date", "2026-12-01"), ("f-time", "12:00")])).unwrap();
         assert_eq!(s.data.food_log.iter().find(|e| e.unit == "g").unwrap().n.kcal, 137.0);
         // − / +: one unit at a time, down to half a unit.
-        assert_eq!([step_qty(1.0, 1.0), step_qty(1.5, 1.0), step_qty(0.5, 1.0), step_qty(2.5, -1.0), step_qty(1.0, -1.0), step_qty(0.5, -1.0)], [2.0, 2.0, 1.0, 2.0, 0.5, 0.5]);
+        let u = |q, d| step_by(q, d, 0.5);
+        assert_eq!([u(1.0, 1.0), u(1.5, 1.0), u(0.5, 1.0), u(2.5, -1.0), u(1.0, -1.0), u(0.5, -1.0)], [2.0, 2.0, 1.0, 2.0, 0.5, 0.5]);
+        // Grams by 5, minutes by 15, from whatever was typed; − stops at the step (or at a smaller typed value).
+        let g = |q, d| step_by(q, d, 5.0);
+        assert_eq!([g(123.0, 5.0), g(123.0, -5.0), g(125.0, 5.0), g(0.0, 5.0), g(5.0, -5.0), g(3.0, -5.0)], [125.0, 120.0, 130.0, 5.0, 5.0, 3.0]);
+        let m = |q, d| step_by(q, d, 15.0);
+        assert_eq!([m(60.0, 15.0), m(60.0, -15.0), m(50.0, -15.0), m(15.0, -15.0), m(10.0, 15.0)], [75.0, 45.0, 45.0, 15.0, 15.0]);
     }
 
     #[test]
@@ -1129,6 +1164,38 @@ mod tests {
         s.save(&form(&[("f-qty", "1"), ("f-qu", "unit"), ("f-size", "high"), ("f-date", "2026-12-01"), ("f-time", "13:00")])).unwrap();
         assert_eq!(s.data.food_log.len(), 3);
         assert!(s.toast.as_ref().unwrap().text.contains("Baguette ×1 +20 % · 822 kcal"), "{:?}", s.toast);
+    }
+
+    #[test]
+    fn again_now() {
+        let mut s = state();
+        let yday = time::fmt_date(s.today() - 1);
+        // A bigger baguette yesterday at 08:00, logged again from its form: now, today, the same; the old one stays.
+        s.open(Dlg::Entry { id: None, food_id: "bag".into() });
+        let fm = form(&[("f-qty", "1"), ("f-qu", "unit"), ("f-size", "high"), ("f-date", yday.as_str()), ("f-time", "08:00")]);
+        s.save(&fm).unwrap();
+        let old = s.data.food_log[0].clone();
+        s.goto_day(s.today() - 1);
+        s.open(Dlg::Entry { id: Some(old.id.clone()), food_id: "bag".into() });
+        assert!(s.again(&fm).unwrap());
+        assert_eq!(s.data.food_log.len(), 2);
+        let new = s.data.food_log.iter().find(|e| e.id != old.id).unwrap();
+        assert_eq!((new.qty, new.unit.as_str(), new.size, new.n.kcal, new.at), (1.0, "unit", Vary::High, 822.0, time::floor_step(s.now)));
+        assert_eq!(s.data.food_log.iter().find(|e| e.id == old.id), Some(&old));
+        assert_eq!(s.day, s.today(), "the day shown is today, where the copy went");
+        assert!(s.toast.as_ref().unwrap().text.contains("Baguette ×1 +20 %"));
+        s.undo();
+        assert_eq!(s.data.food_log, vec![old]);
+        // A session: the same duration and intensity, ending now.
+        s.open(Dlg::Sport { id: None, activity_id: "run".into() });
+        let fm = form(&[("f-min", "60"), ("f-int", "high"), ("f-date", yday.as_str()), ("f-time", "10:00")]);
+        s.save(&fm).unwrap();
+        let run = s.data.sport_log[0].clone();
+        s.open(Dlg::Sport { id: Some(run.id.clone()), activity_id: "run".into() });
+        s.again(&fm).unwrap();
+        let new = s.data.sport_log.iter().find(|e| e.id != run.id).unwrap();
+        assert_eq!((new.minutes, new.kcal, new.intensity, new.start), (60.0, 840.0, Vary::High, time::floor_step(s.now - 60)));
+        assert_eq!(s.data.sport_log.len(), 2);
     }
 
     #[test]

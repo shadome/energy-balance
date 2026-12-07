@@ -628,10 +628,11 @@ fn on_click(e: web_sys::Event) {
             }
         }
         "step" => {
-            // − / + around a quantity counted in units.
-            if let Some(i) = input_el("f-qty") {
+            // − / + around a quantity or a duration: data-v is the step (below 0 for −), data-m the least it goes to.
+            if let Some(i) = input_el(&id) {
                 let q = crate::model::parse_num(&i.value()).unwrap_or(0.0);
-                i.set_value(&crate::html::field_num(crate::state::step_qty(q, v.parse().unwrap_or(1.0)), false));
+                let min = a.get_attribute("data-m").and_then(|m| m.parse().ok()).unwrap_or(0.0);
+                i.set_value(&crate::html::field_num(crate::state::step_by(q, v.parse().unwrap_or(1.0), min), false));
                 fire_input(&i);
             }
         }
@@ -681,6 +682,11 @@ fn on_click(e: web_sys::Event) {
             changed();
         }
         "close" => close_dialog(),
+        "again" => {
+            // The open entry logged again now, as its form shows it.
+            let values = a.closest("form").ok().flatten().map(|f| form_values(&f)).unwrap_or_default();
+            saved(with(|s| s.again(&values)));
+        }
         "delete" => {
             with(|s| s.delete());
             close_dialog();
@@ -763,6 +769,21 @@ fn on_click(e: web_sys::Event) {
     }
 }
 
+/// After the dialog saved: closed, on to its next step (a new food's amount, say), or the error shown.
+fn saved(r: Result<bool, String>) {
+    match r {
+        Ok(true) => {
+            close_dialog();
+            changed();
+        }
+        Ok(false) => {
+            changed();
+            open_dialog();
+        }
+        Err(msg) => set_html("f-err", &crate::html::esc(&msg)),
+    }
+}
+
 fn on_submit(e: web_sys::Event) {
     let Some(form) = e.target().and_then(|t| t.dyn_into::<Element>().ok()) else { return };
     let Some(kind) = form.get_attribute("data-f") else { return };
@@ -776,18 +797,7 @@ fn on_submit(e: web_sys::Event) {
                 spawn_local(found_code(code));
                 return;
             }
-            match with(|s| s.save(&values)) {
-                Ok(true) => {
-                    close_dialog();
-                    changed();
-                }
-                Ok(false) => {
-                    // Saved, and on to the next step (a new food's amount, say).
-                    changed();
-                    open_dialog();
-                }
-                Err(msg) => set_html("f-err", &crate::html::esc(&msg)),
-            }
+            saved(with(|s| s.save(&values)));
         }
         "settings" => match with(|s| s.save_settings(&values)) {
             Ok(()) => changed(),

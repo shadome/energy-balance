@@ -133,7 +133,10 @@ function seed() {
   await page.click('#plist [data-a=pick][data-id=skyr]');
   await page.waitForSelector('#dlg #f-qty');
   assert.strictEqual(await page.inputValue('#f-qty'), '150');
-  assert.strictEqual(await page.locator('#dlg [data-a=step]').count(), 0, 'no − / + for grams');
+  await page.click('#dlg [data-a=step][data-v="5"]');
+  assert.strictEqual(await page.inputValue('#f-qty'), '155', '− / + by 5 g');
+  await page.click('#dlg [data-a=step][data-v="-5"]');
+  assert.strictEqual(await page.inputValue('#f-qty'), '150');
   await save();
   await page.waitForSelector('.toast');
   assert.ok((await text('.toast')).includes('Skyr natural 150 g'), await text('.toast'));
@@ -165,7 +168,10 @@ function seed() {
   assert.strictEqual(await page.locator('#dlg #f-size').count(), 1, 'a count of units can be smaller or bigger');
   await page.selectOption('#f-qu', 'g');
   assert.strictEqual(await page.inputValue('#f-qty'), '500', 'same amount, in grams');
-  assert.strictEqual(await page.locator('#dlg [data-a=step]').count(), 0);
+  await page.click('#dlg [data-a=step][data-v="5"]');
+  assert.strictEqual(await page.inputValue('#f-qty'), '505', 'grams step by 5');
+  await page.click('#dlg [data-a=step][data-v="-5"]');
+  assert.strictEqual(await page.inputValue('#f-qty'), '500');
   assert.strictEqual(await page.locator('#dlg #f-size').count(), 0, 'grams are exact: no portion size');
   await page.selectOption('#f-qu', 'unit');
   assert.strictEqual(await page.inputValue('#f-qty'), '2');
@@ -234,6 +240,12 @@ function seed() {
   await page.fill('#f-min', '60');
   assert.strictEqual(await page.inputValue('#f-time'), '13:00', 'start no longer prefilled once edited');
   assert.ok((await text('#f-prev')).includes('720'));
+  // − / + by 15 minutes, and the kcal follow.
+  await page.click('#dlg [data-a=step][data-id=f-min][data-v="15"]');
+  assert.strictEqual(await page.inputValue('#f-min'), '75');
+  assert.ok((await text('#f-prev')).includes('900'), await text('#f-prev'));
+  await page.click('#dlg [data-a=step][data-id=f-min][data-v="-15"]');
+  assert.strictEqual(await page.inputValue('#f-min'), '60');
   await page.click('#dlg [data-a=vary][data-v=high]');
   assert.ok((await text('#f-prev')).includes('864'), 'a harder session: +20 %');
   assert.strictEqual(await page.getAttribute('#dlg [data-a=vary][data-v=high]', 'aria-pressed'), 'true');
@@ -243,6 +255,19 @@ function seed() {
   await synced();
   assert.ok(db.sport_log.some((x) => x.activity === 'Run' && x.minutes === 60 && x.kcal === 864 && x.intensity === 'high'));
   assert.ok((await text('.sl')).includes('+20 %'));
+  // Again now: the same session once more, ending now, the logged one unchanged; Undo takes it back.
+  await page.click('.sl [data-a=sport]:has-text("Run")');
+  await shot('03d-again');
+  await page.click('#dlg [data-a=again]');
+  await closed();
+  await synced();
+  const todayRuns = () => db.sport_log.filter((x) => x.activity === 'Run' && x.start.startsWith('2026-12-03'));
+  const runs = todayRuns().map((x) => [x.start.slice(11, 16), x.minutes, x.kcal, x.intensity]);
+  assert.deepStrictEqual(runs, [['13:00', 60, 864, 'high'], ['13:30', 60, 864, 'high']], JSON.stringify(runs));
+  assert.ok((await text('.toast')).includes('Run 60 min · 864'), await text('.toast'));
+  await page.click('.toast [data-a=undo]');
+  await synced();
+  assert.strictEqual(todayRuns().length, 1);
 
   // 6. Something new from the Add window: a food (in the tag browsed, with a unit weight) or an activity,
   //    then its amount, then logged.

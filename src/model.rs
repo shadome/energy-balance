@@ -325,6 +325,8 @@ pub struct Activity {
     pub met: f64,
     pub default_min: f64,
     pub pinned: bool,
+    /// One of `sport_icons::ICONS`, or empty for none.
+    pub icon: String,
 }
 
 impl Activity {
@@ -341,13 +343,14 @@ impl Activity {
             met: num(r, "met").max(0.0),
             default_min: if dm > 0.0 { dm } else { 60.0 },
             pinned: flag(r, "pinned"),
+            icon: text(r, "icon"),
         })
     }
     pub fn to_row(&self) -> Row {
         obj(json!({
             "id": self.id, "name": self.name, "kcal_per_hour": r2(self.kcal_per_hour),
             "met": if self.met > 0.0 { json!(r3(self.met)) } else { json!("") },
-            "default_min": r2(self.default_min), "pinned": pin(self.pinned),
+            "default_min": r2(self.default_min), "pinned": pin(self.pinned), "icon": self.icon,
         }))
     }
     /// The MET of `kcal_per_hour` at `weight` kg.

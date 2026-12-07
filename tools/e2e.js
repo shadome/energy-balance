@@ -31,7 +31,7 @@ function seed() {
   Object.assign(foods[8], { default_portion: 'unit', unit_g: 250 });
   const activities = [
     { id: 'run', name: 'Run', kcal_per_hour: 720, default_min: 45, pinned: 'x' },
-    { id: 'bad', name: 'Badminton', kcal_per_hour: 525, met: 7, default_min: 90, pinned: 'x' },
+    { id: 'bad', name: 'Badminton', kcal_per_hour: 525, met: 7, default_min: 90, pinned: 'x', icon: 'badminton' },
     { id: 'bike', name: 'Bike commute', kcal_per_hour: 450, default_min: 25, pinned: '' },
     { id: 'gym', name: 'Gym', kcal_per_hour: 380, default_min: 60, pinned: '' },
   ];
@@ -196,8 +196,8 @@ function seed() {
   await page.click('[data-a=add-food]');
   await page.click('#ptags [data-v=bread]');
   await page.click('#plist [data-a=pick][data-id=bag]');
-  assert.strictEqual(await page.getAttribute('#dlg [data-a=vary][data-v=""]', 'aria-pressed'), 'true', 'usual by default');
-  await page.click('#dlg [data-a=vary][data-v=high]');
+  assert.strictEqual(await page.getAttribute('#dlg [data-a=choice][data-v=""]', 'aria-pressed'), 'true', 'usual by default');
+  await page.click('#dlg [data-a=choice][data-v=high]');
   assert.strictEqual(await page.inputValue('#f-size'), 'high');
   assert.ok((await text('#f-prev')).includes('822'), await text('#f-prev'));
   await shot('03c-portion');
@@ -246,9 +246,9 @@ function seed() {
   assert.ok((await text('#f-prev')).includes('900'), await text('#f-prev'));
   await page.click('#dlg [data-a=step][data-id=f-min][data-v="-15"]');
   assert.strictEqual(await page.inputValue('#f-min'), '60');
-  await page.click('#dlg [data-a=vary][data-v=high]');
+  await page.click('#dlg [data-a=choice][data-v=high]');
   assert.ok((await text('#f-prev')).includes('864'), 'a harder session: +20 %');
-  assert.strictEqual(await page.getAttribute('#dlg [data-a=vary][data-v=high]', 'aria-pressed'), 'true');
+  assert.strictEqual(await page.getAttribute('#dlg [data-a=choice][data-v=high]', 'aria-pressed'), 'true');
   await shot('03-sport-dialog');
   await save();
   await page.waitForSelector('.sl [data-a=sport]');
@@ -298,13 +298,20 @@ function seed() {
   await page.click('#plist .new');
   assert.ok(!(await text('#dlg')).includes('MET'), 'only kcal per hour is asked');
   assert.strictEqual(await page.inputValue('#f-name'), 'Hike');
+  // Its icon, suggested by the name, can be changed.
+  assert.strictEqual(await page.inputValue('#f-icon'), 'hike');
+  assert.strictEqual(await page.getAttribute('#f-icons [data-v=hike]', 'aria-pressed'), 'true');
+  await page.click('#f-icons [data-v=walk]');
+  assert.strictEqual(await page.inputValue('#f-icon'), 'walk');
   await page.fill('#f-kph', '450');
   await page.fill('#f-dmin', '120');
+  await shot('06b-new-activity');
   await save();
   await page.waitForSelector('#dlg #f-min');
   await save();
   await synced();
-  assert.ok(db.activities.some((a) => a.name === 'Hike' && a.kcal_per_hour === 450 && a.met === 6), 'its MET at 75 kg goes to the sheet');
+  assert.ok(db.activities.some((a) => a.name === 'Hike' && a.kcal_per_hour === 450 && a.met === 6 && a.icon === 'walk'), 'its MET at 75 kg goes to the sheet');
+  assert.strictEqual(await page.locator('.sl [data-a=sport] .si').count(), 1, 'the Hike row has its icon');
   assert.ok(db.sport_log.some((x) => x.activity === 'Hike' && x.minutes === 120 && x.kcal === 900));
 
   // 7. Chart crosshair.

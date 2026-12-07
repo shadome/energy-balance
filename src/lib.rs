@@ -7,6 +7,7 @@ pub mod html;
 pub mod labeltext;
 pub mod model;
 pub mod off;
+pub mod sport_icons;
 pub mod state;
 pub mod time;
 pub mod view;

@@ -64,7 +64,7 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Code.
 ctx.setup();
 ctx.setup(); // safe twice
 assert.deepStrictEqual(sheets.map((s) => s.name).sort(), ['Sheet1', 'activities', 'food_log', 'foods', 'settings', 'sport_log']);
-assert.deepStrictEqual(ss.getSheetByName('activities').data, [['id', 'name', 'kcal_per_hour', 'met', 'default_min', 'pinned']]);
+assert.deepStrictEqual(ss.getSheetByName('activities').data, [['id', 'name', 'kcal_per_hour', 'met', 'default_min', 'pinned', 'icon']]);
 assert.ok(props.API_KEY && logs.some((l) => l.includes(props.API_KEY)));
 const K = props.API_KEY;
 {

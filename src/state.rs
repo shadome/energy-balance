@@ -556,6 +556,12 @@ impl State {
                 out.push(Live::Html("f-tagchips", crate::view::tag_toggles(&self.data, &parse_tags(&f(form, "f-tags")))));
             }
             Some(Dlg::Food { .. }) if field == "f-paste" => out = paste_fill(form),
+            // A new activity's icon follows its name ("Vélo" → bike) until one is picked.
+            Some(Dlg::Activity { id: None, .. }) if field == "f-name" && !self.dirty.contains("f-icon") => {
+                let icon = crate::sport_icons::guess(&f(form, "f-name"));
+                out.push(Live::Html("f-icons", crate::view::icon_choices(icon)));
+                out.push(Live::Value("f-icon", icon.into()));
+            }
             _ => {}
         }
         out
@@ -778,6 +784,7 @@ impl State {
                     met,
                     default_min: if dm > 0.0 { dm } else { 60.0 },
                     pinned: f(form, "f-pin") == "1",
+                    icon: crate::sport_icons::find(&f(form, "f-icon")).map(|i| i.key.to_string()).unwrap_or_default(),
                 };
                 self.commit(vec![Op::put("activities", a.to_row())]);
                 if then_log {
@@ -1042,6 +1049,27 @@ mod tests {
         s.open(Dlg::Sport { id: Some(id), activity_id: "run".into() });
         s.save(&form(&[("f-min", "30"), ("f-int", "low"), ("f-date", "2026-12-01"), ("f-time", "10:00")])).unwrap();
         assert_eq!(s.data.sport_log[0].kcal, 280.0);
+    }
+
+    #[test]
+    fn activity_icons() {
+        let mut s = state();
+        // A new activity's icon follows its name until one is picked; an unknown key is no icon.
+        s.open(Dlg::Activity { id: None, then_log: false });
+        let lv = s.live(&form(&[("f-name", "Vélo")]), "f-name");
+        assert!(lv.contains(&Live::Value("f-icon", "bike".into())));
+        assert!(lv.iter().any(|l| matches!(l, Live::Html("f-icons", h) if h.contains(r#"data-v="bike" aria-pressed="true""#))));
+        s.live(&form(&[("f-icon", "ski")]), "f-icon");
+        assert!(s.live(&form(&[("f-name", "Vélo de route")]), "f-name").is_empty());
+        s.save(&form(&[("f-name", "Vélo"), ("f-kph", "600"), ("f-icon", "ski")])).unwrap();
+        assert_eq!(s.data.activities.iter().find(|a| a.name == "Vélo").unwrap().icon, "ski");
+        s.open(Dlg::Activity { id: None, then_log: false });
+        s.save(&form(&[("f-name", "Bad"), ("f-kph", "600"), ("f-icon", "nope")])).unwrap();
+        assert_eq!(s.data.activities.iter().find(|a| a.name == "Bad").unwrap().icon, "");
+        // An existing one keeps its own, whatever its name says.
+        let id = s.data.activities.iter().find(|a| a.name == "Vélo").unwrap().id.clone();
+        s.open(Dlg::Activity { id: Some(id), then_log: false });
+        assert!(s.live(&form(&[("f-name", "Badminton")]), "f-name").is_empty());
     }
 
     #[test]

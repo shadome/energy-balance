@@ -16,7 +16,7 @@ A **day runs from 04:00 to 04:00**: an entry at `2026-12-04T01:30:00` belongs to
 | `food_log` | `id, datetime, food_id, food, quantity, unit, kcal, protein, fibre, size` (may also have `carbs, fat`) |
 | `sport_log` | `id, start, minutes, activity_id, activity, kcal, intensity` |
 | `foods` | `id, name, unit, kcal, protein, fibre, default_qty, default_portion, unit_g, pinned, barcode, tags` (may also have `carbs, fat`) |
-| `activities` | `id, name, kcal_per_hour, met, default_min, pinned` |
+| `activities` | `id, name, kcal_per_hour, met, default_min, pinned, icon` |
 | `settings` | `key, value` (`maintenance_kcal`, `weight_kg`, `height_cm`, `age`, `sex`, `daily_activity`, `sleep_from`, `sleep_to`, `sleep_ratio`) |
 
 - The app follows **kcal, protein and fibre** only. Old rows may carry `carbs` and `fat`: leave them, don't fill them in new rows.
@@ -30,6 +30,7 @@ A **day runs from 04:00 to 04:00**: an entry at `2026-12-04T01:30:00` belongs to
 - **One food, one measure, one time = one row.** Never write a second `food_log` row with the same `food_id`, `unit` and `datetime` as an existing one: add to that row instead (quantity and totals summed). The app does the same. A row of another `size` is a different row.
 - In `sport_log`, `kcal` is the **total** burnt during the session, basal included, and `start` is when it began. `intensity` is `low` (the session felt easier: −20 % on the activity's rate), `high` (harder: +20 %) or empty (its average).
 - `activities.kcal_per_hour` is also a total, basal included, and an **average**: activity names are plain (`Cycling`, not `Cycling 18 km/h`). `met` = `kcal_per_hour` ÷ `weight_kg` (3 decimals): the app keeps it so that a new weight rescales every activity (`kcal_per_hour` = round(`met` × `weight_kg`)). **Never show a MET to the user or ask for one**: talk in kcal per hour. Whenever you write a `kcal_per_hour` (new activity or a changed rate), write its `met` with it.
+- `activities.icon` is optional, one of `bike`, `dumbbell`, `badminton`, `table-tennis`, `tennis`, `run`, `walk`, `hike`, `swim`, `yoga`, `football`, `basketball`, `volleyball`, `boxing`, `kayak`, `ski`, `skate`, `golf`, `cardio`, `other`; empty for none. Give a new activity the one that fits its name (Cycling → `bike`, Strength training → `dumbbell`).
 - `settings.maintenance_kcal` is a number, or `auto`: then it is the estimate from the profile (section 8).
 - The app only offers times on the half hour (13:00, 13:30). Use half hours too: "just now" at 13:12 → `13:00:00`.
 - `pinned` is `x` or empty: a favourite, listed first in *Add food* / *Add sport*.

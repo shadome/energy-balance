@@ -29,7 +29,8 @@ const SCHEMA = {
   foods: ['id', 'name', 'unit', 'kcal', 'protein', 'carbs', 'fat', 'fibre', 'default_qty', 'default_portion', 'unit_g', 'pinned',
     'barcode', 'tags'],
   // met = kcal_per_hour ÷ weight_kg, kept by the app so the rates follow the weight (never shown).
-  activities: ['id', 'name', 'kcal_per_hour', 'met', 'default_min', 'pinned'],
+  // icon: bike, dumbbell, badminton… (the app's list), or empty.
+  activities: ['id', 'name', 'kcal_per_hour', 'met', 'default_min', 'pinned', 'icon'],
   // size: low (a portion 20 % smaller than usual), high (20 % bigger) or empty; only for a quantity in units.
   food_log: ['id', 'datetime', 'food_id', 'food', 'quantity', 'unit', 'kcal', 'protein', 'carbs', 'fat', 'fibre', 'size'],
   // intensity: low (−20 %), high (+20 %) or empty for the activity's average.
@@ -38,7 +39,7 @@ const SCHEMA = {
 };
 // Columns kept as plain text so Sheets never turns them into dates or numbers (barcodes keep leading zeros).
 const TEXT_COLS = ['id', 'datetime', 'start', 'food_id', 'activity_id', 'barcode', 'key', 'value', 'unit', 'name', 'food', 'activity',
-  'default_portion', 'tags', 'intensity', 'size'];
+  'default_portion', 'tags', 'intensity', 'size', 'icon'];
 
 function idCol_(table) { return table === 'settings' ? 'key' : 'id'; }
 

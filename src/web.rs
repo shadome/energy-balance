@@ -636,8 +636,8 @@ fn on_click(e: web_sys::Event) {
                 fire_input(&i);
             }
         }
-        "vary" => {
-            // The three buttons of an intensity or a portion size: one pressed, its value in the hidden input data-id.
+        "choice" => {
+            // Buttons of which one is pressed (an intensity, a portion size, an icon): its value in the hidden input data-id.
             if let Some(seg) = a.parent_element() {
                 if let Ok(list) = seg.query_selector_all("button") {
                     for i in 0..list.length() {

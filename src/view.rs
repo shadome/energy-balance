@@ -170,9 +170,10 @@ fn day_view(st: &State) -> String {
         let tag = vary_tag(e.intensity);
         w!(
             o,
-            r#"<button type="button" class="lr" data-a="sport" data-id="{}"><span class="t">{}</span><span class="n">{}{tag}</span><span class="q">{}</span><span class="k">{}</span><span class="m">+{}</span></button>"#,
+            r#"<button type="button" class="lr" data-a="sport" data-id="{}"><span class="t">{}</span><span class="n">{}{}{tag}</span><span class="q">{}</span><span class="k">{}</span><span class="m">+{}</span></button>"#,
             esc(&e.id),
             time::fmt_hm(e.start),
+            act_icon(d.activity(&e.activity_id).map(|a| a.icon.as_str()).unwrap_or("")),
             esc(&e.activity),
             minutes(e.minutes),
             kc(e.kcal),
@@ -254,8 +255,9 @@ fn pick_row(st: &State, sport: bool, id: &str, log: bool) -> String {
         if let Some(a) = st.data.activity(id) {
             w!(
                 o,
-                r#"<button type="button" class="pr" data-a="{act}" data-id="{}"><span class="n">{}{}</span><span class="m">{} · {} kcal</span></button>"#,
+                r#"<button type="button" class="pr" data-a="{act}" data-id="{}"><span class="n">{}{}{}</span><span class="m">{} · {} kcal</span></button>"#,
                 esc(id),
+                act_icon(&a.icon),
                 if a.pinned { "★ " } else { "" },
                 esc(&a.name),
                 minutes(a.default_min),
@@ -324,7 +326,7 @@ fn month_view(st: &State) -> String {
     let mut o = String::new();
     w!(
         o,
-        r#"<div class="nav"><button type="button" class="ib" data-a="mon-prev" aria-label="Previous month">{ICON_PREV}</button><button type="button" class="title" data-a="mon-today">{}</button><button type="button" class="ib" data-a="mon-next" aria-label="Next month">{ICON_NEXT}</button></div><div class="scroll"><div class="cal">"#,
+        r#"<div class="nav"><button type="button" class="ib" data-a="mon-prev" aria-label="Previous month">{ICON_PREV}</button><button type="button" class="title" data-a="mon-today">{}</button><button type="button" class="ib" data-a="mon-next" aria-label="Next month">{ICON_NEXT}</button></div><div class="month"><div class="cal">"#,
         time::month_label(y, m)
     );
     for i in 0..7 {
@@ -383,7 +385,6 @@ fn month_view(st: &State) -> String {
             gr(prot / dn),
             minutes(sport)
         );
-        w!(o, r#"<p class="note">Averages over the days before today that have food logged; balance total {}.</p>"#, signed(bal));
     }
     o.push_str("</div>");
     o
@@ -424,13 +425,14 @@ pub fn act_rows(st: &State) -> String {
     for a in list {
         w!(
             o,
-            r#"<div class="tr" data-a="edit-act" data-id="{0}" role="button" tabindex="0"><span class="n">{1}</span><span>{2}</span><span>{3}</span><button type="button" class="pin" data-a="pin-act" data-id="{0}" aria-pressed="{4}" aria-label="Pin">{5}</button></div>"#,
+            r#"<div class="tr" data-a="edit-act" data-id="{0}" role="button" tabindex="0"><span class="n">{6}{1}</span><span>{2}</span><span>{3}</span><button type="button" class="pin" data-a="pin-act" data-id="{0}" aria-pressed="{4}" aria-label="Pin">{5}</button></div>"#,
             esc(&a.id),
             esc(&a.name),
             kc(a.kcal_per_hour),
             minutes(a.default_min),
             a.pinned,
-            if a.pinned { "★" } else { "☆" }
+            if a.pinned { "★" } else { "☆" },
+            act_icon(&a.icon)
         );
     }
     o
@@ -717,11 +719,19 @@ pub fn dialog(st: &State) -> String {
             o.push_str(&dlg_head(if old.is_some() { "Activity" } else if *then_log { "New activity, then log it" } else { "New activity" }));
             w!(
                 o,
-                r#"<div class="fg"><label class="fl w4">Name<input id="f-name" value="{}"></label><label class="fl w2">Total kcal per hour<input id="f-kph" inputmode="decimal" value="{}"></label><label class="fl w2">Usual duration<span class="iu"><input id="f-dmin" inputmode="decimal" value="{}"><i>min</i></span></label><label class="cb w2"><input type="checkbox" id="f-pin"{}>★ Favourite: first in Add sport</label></div>"#,
+                r#"<div class="fg"><label class="fl w4">Name<input id="f-name" data-i="f-name" value="{}"></label><label class="fl w2">Total kcal per hour<input id="f-kph" inputmode="decimal" value="{}"></label><label class="fl w2">Usual duration<span class="iu"><input id="f-dmin" inputmode="decimal" value="{}"><i>min</i></span></label><label class="cb w2"><input type="checkbox" id="f-pin"{}>★ Favourite: first in Add sport</label></div>"#,
                 esc(old.map(|a| a.name.as_str()).unwrap_or(if *then_log { st.pick.q.trim() } else { "" })),
                 old.map(|a| field_num(a.kcal_per_hour, false)).unwrap_or_default(),
                 field_num(old.map(|a| a.default_min).unwrap_or(60.0), false),
                 if old.map(|a| a.pinned).unwrap_or(false) { " checked" } else { "" }
+            );
+            // A new activity starts with the icon its name suggests.
+            let icon = old.map(|a| a.icon.as_str()).unwrap_or_else(|| crate::sport_icons::guess(if *then_log { st.pick.q.trim() } else { "" }));
+            w!(
+                o,
+                r#"<div class="fg"><div class="fl w4">Icon<div class="icons" id="f-icons">{}</div><input type="hidden" id="f-icon" data-i="f-icon" value="{}"></div></div>"#,
+                icon_choices(icon),
+                esc(icon)
             );
             let wt = data.settings.weight;
             let at = |met: f64| kc((met * wt).round());
@@ -821,7 +831,7 @@ fn vary_field(id: &str, label: &str, names: [&str; 3], v: Vary) -> String {
     let mut o = format!(r#"<div class="fg"><div class="fl">{label}<div class="seg">"#);
     for (i, name) in Vary::ALL.into_iter().zip(names) {
         let pct = if i == Vary::Normal { String::new() } else { format!(" {}", i.pct()) };
-        w!(o, r#"<button type="button" data-a="vary" data-id="{id}" data-v="{}" aria-pressed="{}">{name}{pct}</button>"#, i.code(), i == v);
+        w!(o, r#"<button type="button" data-a="choice" data-id="{id}" data-v="{}" aria-pressed="{}">{name}{pct}</button>"#, i.code(), i == v);
     }
     w!(o, r#"</div><input type="hidden" id="{id}" data-i="{id}" value="{}"></div></div>"#, v.code());
     o
@@ -833,6 +843,31 @@ pub fn size_field(size: Vary, measure: &str) -> String {
         return String::new();
     }
     vary_field("f-size", "Portion", ["Smaller", "Usual", "Bigger"], size)
+}
+
+/// An activity's icon before its name, or nothing.
+fn act_icon(key: &str) -> String {
+    match crate::sport_icons::svg(key) {
+        s if s.is_empty() => s,
+        s => format!(r#"<i class="si">{s}</i>"#),
+    }
+}
+
+/// The icon buttons of the activity form, `sel` pressed: None, then every icon.
+pub fn icon_choices(sel: &str) -> String {
+    let mut o = format!(r#"<button type="button" class="ico none" data-a="choice" data-id="f-icon" data-v="" aria-pressed="{}">None</button>"#, sel.is_empty());
+    for i in crate::sport_icons::ICONS {
+        w!(
+            o,
+            r#"<button type="button" class="ico" data-a="choice" data-id="f-icon" data-v="{}" aria-pressed="{}" aria-label="{}" title="{}">{}</button>"#,
+            i.key,
+            i.key == sel,
+            i.label,
+            i.label,
+            crate::sport_icons::svg(i.key)
+        );
+    }
+    o
 }
 
 /// " −20 %" or " +20 %" after a logged session or portion off its average.
@@ -988,7 +1023,7 @@ mod tests {
         st.open(Dlg::Sport { id: None, activity_id: "a".into() });
         let h = dialog(&st);
         assert!(h.contains(r#"data-v="low""#) && h.contains(r#"data-v="high""#) && h.contains(r#"id="f-int""#));
-        assert!(h.contains("Extra +20 %") && h.contains(r#"data-a="vary" data-id="f-int""#));
+        assert!(h.contains("Extra +20 %") && h.contains(r#"data-a="choice" data-id="f-int""#));
         assert!(toast(&st).contains("Undo"));
         // A portion is smaller or bigger only when counted in units.
         assert!(size_field(Vary::High, "unit").contains(r#"data-id="f-size" data-v="high" aria-pressed="true">Bigger +20 %"#));

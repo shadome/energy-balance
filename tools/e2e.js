@@ -509,6 +509,27 @@ function seed() {
   await page.waitForSelector('#chart');
   await page.waitForFunction(() => document.querySelector('.sync').textContent.includes('✓'));
 
+  // 14. The day's lists open scrolled to their last entry, and a sync (a full redraw) keeps where they are.
+  const today = new Date(2026, 11, 3);
+  for (let i = 0; i < 12; i++) db.food_log.push({ id: `late${i}`, datetime: dt(today, `${pad(15 + Math.floor(i / 2))}:${i % 2 ? '30' : '00'}`),
+    food_id: 'banana', food: 'Banana', quantity: 1, unit: 'pc', kcal: 105, protein: 1.3, carbs: 27, fat: 0.4, fibre: 3.1 });
+  await page.click('.sync');
+  await page.waitForFunction(() => document.querySelectorAll('.pf .lr').length >= 16);
+  await synced();
+  const log = () => page.evaluate(() => { const e = document.querySelector('.pf .scroll'); return { top: e.scrollTop, room: e.scrollHeight - e.clientHeight }; });
+  let s = await log();
+  assert.ok(s.room > 40, `the food list overflows (${s.room})`);
+  assert.ok(Math.abs(s.top - s.room) <= 4, `a list at its end stays there when entries arrive: ${JSON.stringify(s)}`);
+  await page.evaluate(() => { document.querySelector('.pf .scroll').scrollTop = 30; });
+  await page.click('.sync');
+  await synced();
+  assert.strictEqual((await log()).top, 30, 'a sync keeps the scroll position');
+  await page.click('[data-a=day-prev]');
+  await page.click('[data-a=day-next]');
+  s = await log();
+  assert.ok(Math.abs(s.top - s.room) <= 4, `a day opens at its last entry: ${JSON.stringify(s)}`);
+  await shot('14-day-scrolled');
+
   assert.deepStrictEqual(errors, []);
   console.log('e2e OK:', posts.length, 'batches sent,', db.food_log.length, 'food rows,', db.sport_log.length, 'sport rows');
   await browser.close();

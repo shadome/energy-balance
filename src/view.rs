@@ -133,7 +133,8 @@ fn day_view(st: &State) -> String {
         o,
         r#"<section class="grp pane pf"><div class="ghead"><span>Food{food_total}</span><span>{food_cols}</span></div><button type="button" class="add" data-a="add-food">{ICON_SEARCH}<span>Add food</span>{ICON_PLUS}</button>"#
     );
-    o.push_str(r#"<div class="scroll log">"#);
+    // The newest entries are at the end: the list opens scrolled down to them (see web::render).
+    w!(o, r#"<div class="scroll log" data-scroll="food-{day}" data-end>"#);
     if entries.is_empty() {
         o.push_str(r#"<p class="empty">Nothing logged.</p>"#);
     }
@@ -160,7 +161,7 @@ fn day_view(st: &State) -> String {
     };
     w!(
         o,
-        r#"<section class="grp pane ps"><div class="ghead"><span>Sport{sport_total}</span><span>{sport_cols}</span></div><button type="button" class="add" data-a="add-sport">{ICON_SEARCH}<span>Add sport</span>{ICON_PLUS}</button><div class="scroll log sl">"#
+        r#"<section class="grp pane ps"><div class="ghead"><span>Sport{sport_total}</span><span>{sport_cols}</span></div><button type="button" class="add" data-a="add-sport">{ICON_SEARCH}<span>Add sport</span>{ICON_PLUS}</button><div class="scroll log sl" data-scroll="sport-{day}" data-end>"#
     );
     if sports.is_empty() {
         o.push_str(r#"<p class="empty">No sport logged.</p>"#);
@@ -208,7 +209,7 @@ pub fn browser(st: &State, sport: bool, log: bool) -> String {
         // While typing, the search covers every food: the tags step aside.
         w!(o, r#"<div class="tags" id="ptags"{}>{}</div>"#, if b.q.trim().is_empty() { "" } else { " hidden" }, pick_tags(st, log));
     }
-    w!(o, r#"<div class="plist" id="plist">{}</div>"#, pick_results(st, sport, log));
+    w!(o, r#"<div class="plist" id="plist"{}>{}</div>"#, if log { "" } else { r#" data-scroll="foods""# }, pick_results(st, sport, log));
     o
 }
 
@@ -405,7 +406,7 @@ fn sport_view(st: &State) -> String {
         st.data.activities.len(),
         esc(&st.act_q)
     );
-    o.push_str(r#"<div class="tbl ta"><div class="th"><span>Activity</span><span>kcal/h</span><span>usual</span><span>Pin</span></div><div id="alist" class="scroll">"#);
+    o.push_str(r#"<div class="tbl ta"><div class="th"><span>Activity</span><span>kcal/h</span><span>usual</span><span>Pin</span></div><div id="alist" class="scroll" data-scroll="activities">"#);
     o.push_str(&act_rows(st));
     o.push_str("</div></div>");
     w!(

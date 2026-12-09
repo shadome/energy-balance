@@ -100,8 +100,10 @@ fn render() {
         .and_then(|a| a.dyn_into::<HtmlInputElement>().ok())
         .filter(|i| !i.id().is_empty() && i.closest("#app").ok().flatten().is_some())
         .map(|i| (i.id(), i.selection_start().ok().flatten()));
+    let scrolled = scroll_state();
     set_html("app", &main);
     set_html("toast", &toast);
+    restore_scroll(&scrolled);
     if let Some((id, pos)) = focus {
         if let Some(i) = el(&id).and_then(|e| e.dyn_into::<HtmlInputElement>().ok()) {
             let _ = i.focus();
@@ -110,6 +112,38 @@ fn render() {
             }
         }
     }
+}
+
+/// The lists of the page that carry a `data-scroll` key, each with its scroll position and whether it was
+/// scrolled to its end. A redraw (a sync redraws everything) would otherwise send them back to the top.
+fn scroll_state() -> Vec<(String, i32, bool)> {
+    scroll_lists()
+        .into_iter()
+        .map(|e| {
+            let key = e.get_attribute("data-scroll").unwrap_or_default();
+            let at_end = e.scroll_top() + e.client_height() >= e.scroll_height() - 4;
+            (key, e.scroll_top(), at_end)
+        })
+        .collect()
+}
+
+/// Puts the lists back where they were: a list that was at its end stays at its end (a new entry shows), the
+/// others keep their position. A list not drawn before (another day) opens at its end when it has `data-end`.
+fn restore_scroll(saved: &[(String, i32, bool)]) {
+    for e in scroll_lists() {
+        let key = e.get_attribute("data-scroll").unwrap_or_default();
+        match saved.iter().find(|s| s.0 == key) {
+            Some((_, _, true)) => e.set_scroll_top(e.scroll_height()),
+            Some((_, top, false)) => e.set_scroll_top(*top),
+            None if e.has_attribute("data-end") => e.set_scroll_top(e.scroll_height()),
+            None => {}
+        }
+    }
+}
+
+fn scroll_lists() -> Vec<Element> {
+    let Some(list) = el("app").and_then(|a| a.query_selector_all("[data-scroll]").ok()) else { return Vec::new() };
+    (0..list.length()).filter_map(|i| list.item(i)?.dyn_into::<Element>().ok()).collect()
 }
 
 fn dialog_el() -> Option<HtmlDialogElement> {

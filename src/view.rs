@@ -141,9 +141,10 @@ fn day_view(st: &State) -> String {
     for e in entries {
         w!(
             o,
-            r#"<button type="button" class="lr" data-a="entry" data-id="{}"><span class="t">{}</span><span class="n">{}{}</span><span class="q">{}</span><span class="k">{}</span><span class="m">{}·{}</span></button>"#,
+            r#"<button type="button" class="lr" data-a="entry" data-id="{}"><span class="t">{}</span><span class="n">{}{}{}</span><span class="q">{}</span><span class="k">{}</span><span class="m">{}·{}</span></button>"#,
             esc(&e.id),
             time::fmt_hm(e.at),
+            food_icon(d.food(&e.food_id)),
             esc(&e.food),
             vary_tag(e.size),
             if e.is_one_off() && e.unit == UNIT && e.qty == 1.0 { String::new() } else { measure_label(e.qty, &e.unit) },
@@ -227,9 +228,14 @@ pub fn pick_tags(st: &State, log: bool) -> String {
     let current = &st.browse(log).tag;
     let mut o = String::new();
     let mut chip = |v: &str, label: &str, n: Option<usize>| {
+        let glyph = match v {
+            FAVOURITES | ALL => String::new(),
+            UNTAGGED => food_glyph(&crate::food_icons::DEFAULT),
+            t => food_glyph(crate::food_icons::for_tag(t).unwrap_or(&crate::food_icons::DEFAULT)),
+        };
         w!(
             o,
-            r#"<button type="button" class="tag" data-a="ptag" data-v="{}" aria-pressed="{}">{}{}</button>"#,
+            r#"<button type="button" class="tag" data-a="ptag" data-v="{}" aria-pressed="{}">{glyph}{}{}</button>"#,
             esc(v),
             current == v,
             esc(label),
@@ -269,8 +275,9 @@ fn pick_row(st: &State, sport: bool, id: &str, log: bool) -> String {
         let (qty, m) = f.default_amount();
         w!(
             o,
-            r#"<button type="button" class="pr" data-a="{act}" data-id="{}"><span class="n">{}{}</span><span class="m">{} · {} kcal</span></button>"#,
+            r#"<button type="button" class="pr" data-a="{act}" data-id="{}"><span class="n">{}{}{}</span><span class="m">{} · {} kcal</span></button>"#,
             esc(id),
+            food_icon(Some(f)),
             if f.pinned { "★ " } else { "" },
             esc(&f.name),
             esc(&measure_label(qty, &m)),
@@ -844,6 +851,16 @@ pub fn size_field(size: Vary, measure: &str) -> String {
         return String::new();
     }
     vary_field("f-size", "Portion", ["Smaller", "Usual", "Bigger"], size)
+}
+
+/// A food's glyph before its name: the one of its first tag that has a glyph, else the plain food glyph (also for
+/// an entry whose food is gone, or a one-off entry).
+fn food_icon(f: Option<&Food>) -> String {
+    food_glyph(f.map(|f| crate::food_icons::for_tags(&f.tags)).unwrap_or(&crate::food_icons::DEFAULT))
+}
+
+fn food_glyph(i: &crate::food_icons::FoodIcon) -> String {
+    format!(r#"<i class="si" title="{}">{}</i>"#, i.label, crate::food_icons::svg(i))
 }
 
 /// An activity's icon before its name, or nothing.

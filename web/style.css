@@ -242,6 +242,8 @@ svg{display:block}
 .tag small{font:600 11px/1 var(--font-ui);color:var(--muted);font-variant-numeric:tabular-nums}
 .tag[aria-pressed="true"]{background:var(--fg);color:var(--bg);border-color:var(--fg)}
 .tag[aria-pressed="true"] small{color:var(--bg);opacity:.7}
+.tag .si{width:15px;height:15px;margin:0;vertical-align:0}
+.tag[aria-pressed="true"] .si{color:var(--bg)}
 .pr{display:flex;align-items:baseline;justify-content:space-between;gap:10px;width:100%;min-height:46px;border:0;border-bottom:1px solid var(--line);
   background:transparent;color:var(--fg);padding:12px 8px 12px 4px;text-align:left}
 .pr .n{flex:1;min-width:0;font:700 15px/1.2 var(--font-ui);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

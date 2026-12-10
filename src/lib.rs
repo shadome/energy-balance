@@ -3,6 +3,7 @@
 
 pub mod chart;
 pub mod energy;
+pub mod food_icons;
 pub mod html;
 pub mod labeltext;
 pub mod model;

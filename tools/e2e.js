@@ -118,6 +118,10 @@ function seed() {
   const title = await text('.title');
   assert.ok(title.includes('Thu 3 Dec'), title);
   const eatenBefore = await text('.stats .st b');
+  // Every food row has a glyph: its first tag's (porridge: breakfast), else the plain food one (coffee has no tag).
+  const glyphs = await page.$$eval('.pf .lr', (rows) => rows.map((r) => r.querySelector('.n .si')?.title));
+  assert.ok(glyphs.length > 0 && glyphs.every(Boolean), `a glyph on every food row: ${glyphs}`);
+  assert.ok(glyphs.includes('Breakfast') && glyphs.includes('Food'), String(glyphs));
   await shot('02-day');
 
   const synced = () => page.waitForFunction(() => document.querySelector('.sync').textContent.includes('✓'));
@@ -348,8 +352,10 @@ function seed() {
   await page.waitForSelector('main #plist [data-a=edit-food]');
   assert.strictEqual(await page.getAttribute('#ptags [data-v=""]', 'aria-pressed'), 'true', 'favourites first');
   assert.strictEqual(await page.locator('main #plist [data-a=pick]').count(), 0, 'a tap edits, never logs');
+  assert.strictEqual(await page.getAttribute('#ptags [data-v=proteins] .si', 'title'), 'Proteins, pulses', 'a tag chip shows its glyph');
   await page.click('#ptags [data-v=proteins]');
   await page.waitForSelector('#plist [data-a=edit-food][data-id=tofu]');
+  assert.strictEqual(await page.getAttribute('#plist [data-id=skyr] .si', 'title'), 'Proteins, pulses', 'skyr (proteins, breakfast) shows its first tag');
   assert.strictEqual(await page.locator('#plist [data-id=rice]').count(), 0, 'only the proteins');
   assert.ok(await page.evaluate(() => document.scrollingElement.scrollHeight <= innerHeight + 1), 'no page scroll');
   await shot('07-foods');

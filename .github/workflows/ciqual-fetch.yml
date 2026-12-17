@@ -1,0 +1,38 @@
+# Downloads the Ciqual 2025 files (ANSES, Licence Ouverte / Etalab 2.0) from Recherche Data Gouv into data/raw and
+# commits them, so the import (tools/ciqual.py) runs from the repository. Started by hand: Actions → Fetch Ciqual.
+name: Fetch Ciqual
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the dataset files
+        run: |
+          set -euo pipefail
+          mkdir -p data/raw
+          base=https://entrepot.recherche.data.gouv.fr
+          # Ciqual 2025 composition table, and the "average foods" table.
+          for doi in 10.57745/RDMHWY 10.57745/XOJCLN; do
+            curl -fsSL "$base/api/datasets/:persistentId/versions/:latest-published/files?persistentId=doi:$doi" -o files.json
+            jq -r '.data[] | .dataFile | [.id, (.originalFileName // .filename), (if .originalFileFormat then "?format=original" else "" end), .filesize] | @tsv' files.json |
+            while IFS=$'\t' read -r id name q size; do
+              echo "$doi  $id  $name  $size bytes"
+              if [ "$size" -gt 30000000 ]; then echo "  skipped: too big"; continue; fi
+              curl -fsSL "$base/api/access/datafile/$id$q" -o "data/raw/$name"
+            done
+          done
+          rm files.json
+          (cd data/raw && sha256sum -- * > SHA256SUMS)
+          ls -la data/raw
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/raw
+          if git diff --cached --quiet; then echo "no change"; exit 0; fi
+          git commit -m "Ciqual 2025: raw files from Recherche Data Gouv (ANSES, Etalab 2.0)"
+          git push

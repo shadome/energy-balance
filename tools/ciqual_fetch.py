@@ -4,7 +4,9 @@
 Run by the "Fetch Ciqual" GitHub Action (the Claude cloud sessions cannot reach these sites). Sources, in order:
 1. Recherche Data Gouv (Dataverse API): the composition table, DOI 10.57745/RDMHWY, and the average foods table,
    DOI 10.57745/XOJCLN. Each file is checked against the checksum the site publishes.
-2. If that fails, the Ciqual dataset's resources listed by data.gouv.fr.
+2. The Anses Ciqual site, where the 2025 documentation sits (the tables under the same naming).
+3. The Zenodo record of the 2025 table, checked against its checksums; its creators are logged, to check it is Anses's.
+4. The Ciqual dataset's resources listed by data.gouv.fr.
 Writes data/raw/SHA256SUMS and data/raw/SOURCES.tsv (file, URL).
 """
 
@@ -22,6 +24,9 @@ RAW = Path(__file__).resolve().parent.parent / "data" / "raw"
 DATAVERSE = "https://entrepot.recherche.data.gouv.fr"
 DOIS = ["10.57745/RDMHWY", "10.57745/XOJCLN"]
 DATAGOUV = "https://www.data.gouv.fr/api/1/datasets/"
+ANSES = "https://ciqual.anses.fr/cms/sites/default/files/inline-files/"
+ANSES_NAMES = ["Table Ciqual 2025_FR_2025_11_03.xlsx", "Table Ciqual 2025_ENG_2025_11_03.xlsx"]
+ZENODO = "https://zenodo.org/api/records/17550133"
 UA = "energy-balance-ciqual-fetch/1 (+https://github.com/shadome/energy-balance)"
 MAX_BYTES = 30_000_000
 RETRY = (429, 500, 502, 503, 504)
@@ -74,6 +79,38 @@ def from_dataverse():
     return got
 
 
+def from_anses():
+    got = []
+    for name in ANSES_NAMES:
+        url = ANSES + urllib.parse.quote(name)
+        got.append((name, url, get(url, tries=3)))
+        print(f"  ciqual.anses.fr: {name}, {len(got[-1][2])} bytes")
+    return got
+
+
+def from_zenodo():
+    rec = json.loads(get(ZENODO, tries=3))
+    meta = rec.get("metadata", {})
+    print(f"Zenodo: {meta.get('title')!r}, published {meta.get('publication_date')}, "
+          f"creators {[c.get('name') for c in meta.get('creators', [])]}, licence {meta.get('license')}")
+    got = []
+    for f in rec.get("files", []):
+        name = f.get("key", "")
+        if not name.lower().endswith(".xlsx"):
+            print(f"  skipped {name}")
+            continue
+        url = f["links"]["self"]
+        body = get(url)
+        algo, _, value = f.get("checksum", "").partition(":")
+        if value and hashlib.new(algo, body).hexdigest() != value:
+            raise RuntimeError(f"{name}: wrong {algo}")
+        print(f"  {name}: {len(body)} bytes, {algo or 'no checksum'} checked")
+        got.append((name, url, body))
+    if not got:
+        raise RuntimeError("no xlsx in the Zenodo record")
+    return got
+
+
 def from_datagouv():
     got = []
     found = json.loads(get(f"{DATAGOUV}?{urllib.parse.urlencode({'q': 'ciqual', 'page_size': 20})}"))
@@ -94,11 +131,17 @@ def from_datagouv():
 
 def main():
     RAW.mkdir(parents=True, exist_ok=True)
-    try:
-        got = from_dataverse()
-    except Exception as e:  # noqa: BLE001 - any failure: try the other source
-        print(f"Recherche Data Gouv failed ({e}); trying data.gouv.fr", file=sys.stderr)
-        got = from_datagouv()
+    got = None
+    for name, source in (("Recherche Data Gouv", from_dataverse), ("ciqual.anses.fr", from_anses),
+                         ("Zenodo", from_zenodo), ("data.gouv.fr", from_datagouv)):
+        try:
+            got = source()
+            print(f"From {name}.")
+            break
+        except Exception as e:  # noqa: BLE001 - any failure: try the next source
+            print(f"{name} failed: {e}", file=sys.stderr)
+    if not got:
+        raise SystemExit("no source answered")
     sums, sources = [], []
     for name, url, body in got:
         (RAW / name).write_bytes(body)

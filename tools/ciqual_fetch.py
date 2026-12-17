@@ -96,7 +96,9 @@ def from_zenodo():
     got = []
     for f in rec.get("files", []):
         name = f.get("key", "")
-        if not name.lower().endswith(".xlsx"):
+        # The tables, and the XML files with the French names (alim, alim_grp, const); compo is the same data
+        # as the table, and big.
+        if not (name.lower().endswith(".xlsx") or re.match(r"(alim|alim_grp|const)_[\d_]+\.xml$", name)):
             print(f"  skipped {name}")
             continue
         url = f["links"]["self"]

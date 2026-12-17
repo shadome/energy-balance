@@ -1,0 +1,2 @@
+# Hand fixes to the vegetarian filter of tools/ciqual.py, one food per line, fields separated by a tab:
+# Ciqual code, keep or drop, why. Run python3 tools/ciqual.py again after a change.

@@ -91,6 +91,23 @@ function seed() {
     }
     return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ ok: true, applied: body.ops.length }) });
   });
+  // The Ciqual bundle: the real one when tools/ciqual.py has written it, else a tiny stand-in.
+  const ROOT = path.join(__dirname, '..');
+  const realCiqual = fs.existsSync(path.join(ROOT, 'data', 'ciqual-index.json'));
+  if (!realCiqual) {
+    const meta = { version: '2025-11-03' };
+    const stub = {
+      'ciqual-index.json': { ...meta, fields: ['code', 'fr', 'en', 'grp', 'ssgrp', 'ssssgrp', 'kcal', 'protein', 'carbs', 'fat', 'fibre'],
+        foods: [[7110, 'Pain, baguette, courante', 'Bread, French bread', '01', '0101', '', 272, 9.5, 56, 1.2, 2.9],
+          [25601, 'Steak de soja', 'Soy steak', '04', '0411', '', 210, 17.5, 6, 12, 4.2]] },
+      'ciqual-groups.json': { ...meta, groups: [{ code: '01', fr: 'produits céréaliers', en: 'cereal products', n: 1, sub: [] },
+        { code: '04', fr: 'œufs et substituts', en: '', n: 1, sub: [] }] },
+    };
+    await page.route('**/data/ciqual-*.json', (route) => {
+      const body = stub[path.basename(new URL(route.request().url()).pathname)];
+      return body ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) }) : route.fulfill({ status: 404, body: '' });
+    });
+  }
   await page.route('https://search.openfoodfacts.org/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: cors,
     body: JSON.stringify({ hits: [
       { code: '5000159407236', product_name: 'Peanut butter crunchy', brands: ['Sun-Pat'], nutriments: { 'energy-kcal_100g': 612, proteins_100g: 25.4, carbohydrates_100g: 12, fat_100g: 50, fiber_100g: 6.8 } },
@@ -483,6 +500,11 @@ function seed() {
 
   // 12. Settings: a typed maintenance, then the estimate from the profile; the weight moves every activity.
   await page.click('[data-a=tab][data-v=settings]');
+  // The Ciqual table is loaded at start, and credited as its licence asks.
+  const ciqualNote = await text('#ciqual');
+  assert.ok(ciqualNote.includes('Ciqual table 2025-11-03') && ciqualNote.includes('Etalab'), ciqualNote);
+  const ciqualFoods = +ciqualNote.match(/(\d+) foods/)[1];
+  assert.ok(realCiqual ? ciqualFoods > 1000 : ciqualFoods === 2, ciqualNote);
   await page.fill('#s-maint', '2400');
   await page.click('form[data-f=settings] button.primary');
   await page.waitForFunction(() => document.querySelector('.sync').textContent.includes('✓'));

@@ -2,6 +2,7 @@
 //! Everything except `web` is plain Rust and is tested with `cargo test`.
 
 pub mod chart;
+pub mod ciqual;
 pub mod energy;
 pub mod food_icons;
 pub mod html;

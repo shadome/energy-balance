@@ -103,9 +103,24 @@ npm install -g binaryen          # optional: wasm-opt shrinks the app by ~45 %
 ```
 Commit and push. GitHub Pages (Settings → Pages → Deploy from a branch: `main`, folder `/ (root)`) republishes within a minute or two. Installed copies update the next time they are opened with a connection, then show the new version on the following start.
 
-Tests: `cargo test` (logic), `node tools/gs-test.js` (Apps Script against a fake sheet), and `node tools/e2e.js` (the built app in a phone-sized Chromium against a fake sheet; first serve the repository root on port 8765, e.g. `python3 -m http.server 8765`).
+Tests: `cargo test` (logic), `python3 -m unittest tools/test_ciqual.py` (the Ciqual import), `node tools/gs-test.js` (Apps Script against a fake sheet), and `node tools/e2e.js` (the built app in a phone-sized Chromium against a fake sheet; first serve the repository root on port 8765, e.g. `python3 -m http.server 8765`).
+
+### The Ciqual food table
+The app comes with the French food composition table **Ciqual 2025** (Anses), vegetarian, in `data/ciqual-*.json`. It is loaded at start, cached for offline use under its own version, and kept in memory rather than in the phone's storage. It is built in two steps:
+1. **Fetch:** on GitHub, Actions → *Fetch Ciqual* → *Run workflow*. It downloads the official files from Recherche Data Gouv into `data/raw/` with their checksums and commits them.
+2. **Import:** `pip install openpyxl`, then `python3 tools/ciqual.py`. It writes:
+   - `ciqual-index.json`: names, groups, and kcal, protein, carbs, fat and fibre per 100 g;
+   - `ciqual-nutrients.json`: every component of every food;
+   - `ciqual-groups.json`: the group → subgroup → sub-subgroup tree;
+   - `ciqual-components.json`: each component's short key, Ciqual label and unit;
+   - `ciqual-excluded.tsv`: the foods left out and the rule that matched, to review.
+
+   Then `./build.sh`. Tests: `python3 -m unittest tools/test_ciqual.py`.
+
+Meat, fish, seafood and baby food are left out: the meat and fish subgroups whole (eggs and meat substitutes stay), and elsewhere any food whose French or English name has a meat or fish word, unless it says it is plant-based. A wrong call is fixed by hand in `data/ciqual-veg-overrides.tsv` (Ciqual code, `keep` or `drop`, why). In the files, an unknown value is `null`, traces are `"t"` and "less than x" is `"<x"`; both count as 0 in totals.
 
 ## Credits
+- Food composition data: Anses. 2025. *Table de composition nutritionnelle des aliments Ciqual*. DOI [10.57745/RDMHWY](https://doi.org/10.57745/RDMHWY). [Licence Ouverte / Etalab 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/). Filtered (vegetarian) and reformatted.
 - Product data from [Open Food Facts](https://world.openfoodfacts.org), Open Database License.
 - Fonts: Big Shoulders Display and Barlow Semi Condensed, SIL Open Font License.
 - Activity icons and food glyphs from [Lucide](https://lucide.dev) (ISC License), and one of each from [Tabler Icons](https://tabler.io/icons) (MIT License); the licence texts are in `src/sport_icons.rs` and `src/food_icons.rs`.

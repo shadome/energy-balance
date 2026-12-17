@@ -1,2 +1,37 @@
 # Hand fixes to the vegetarian filter of tools/ciqual.py, one food per line, fields separated by a tab:
 # Ciqual code, keep or drop, why. Run python3 tools/ciqual.py again after a change.
+#
+# Dishes usually made with meat or fish, though their name does not say so.
+25106	drop	stuffed cabbage: filled with sausage meat
+25108	drop	samosa: usually filled with meat
+25438	drop	samosa: usually filled with meat
+25169	drop	steamed Chinese dumplings: pork or shrimp
+25419	drop	spring roll: shrimp or pork
+25580	drop	bouchée à la reine: chicken or veal
+25088	drop	Cantonese rice: ham, often shrimp
+25972	drop	miso soup: made with fish stock (dashi)
+# Averages over a whole category, meat and fish recipes included.
+25969	drop	average soup: includes meat and fish soups
+25216	drop	average filled pasta: includes meat-filled ones
+25516	drop	average pizza: includes ham pizzas
+25573	drop	average savoury tart: includes quiche lorraine
+25578	drop	average savoury pastry: includes meat ones
+25522	drop	average sandwich: includes ham, chicken and tuna ones
+25543	drop	average baguette sandwich: includes ham, chicken and tuna ones
+# Sauces made on meat, game, shellfish or anchovy.
+11111	drop	sauce armoricaine: shellfish
+11167	drop	sauce américaine: shellfish
+11121	drop	sauce madère: veal stock
+11129	drop	sauce chasseur: veal stock
+11199	drop	sauce grand veneur: game
+11120	drop	sauce bourguignonne: meat stock, bacon
+11248	drop	Caesar sauce: anchovies
+11175	drop	Madeira aspic: meat stock, gelatin
+11176	drop	Madeira aspic: meat stock, gelatin
+51502	drop	meloukhia: cooked with meat
+# Made with gelatin (pork or beef); change to keep for a brand made with pectin or agar.
+31050	drop	marshmallow: gelatin
+31093	drop	marshmallow: gelatin
+31060	drop	jelly sweets: gelatin
+31112	drop	jelly sweets: gelatin
+19685	drop	panna cotta: gelatin

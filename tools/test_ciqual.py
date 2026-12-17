@@ -105,11 +105,18 @@ class Vegetarian(unittest.TestCase):
         self.assertIsNone(c.veg_rule(self.MEAT_GROUP, "œufs", "-", "Oeuf de caille, cru", "Quail egg, raw"))
         self.assertIsNone(c.veg_rule(self.MEAT_GROUP, "substituts de produits carnés", "-", "Saucisse végétale"))
         self.assertTrue(c.veg_rule("aliments infantiles", "-", "-", "Petit pot légumes"))
+        charcut = "charcuteries et alternatives végétales | delicatessen meat and similar"
+        self.assertTrue(c.veg_rule(self.MEAT_GROUP, charcut, "autres spécialités charcutières", "Bresaola"))
+        self.assertTrue(c.veg_rule(self.MEAT_GROUP, charcut, "quenelles", "Quenelle nature, à cuire"))
+        self.assertIsNone(c.veg_rule(self.MEAT_GROUP, charcut, "alternatives végétales aux charcuteries", "Fines tranches végétales"))
+        self.assertIsNone(c.veg_rule(self.MEAT_GROUP, charcut, "alternatives végétales aux charcuteries",
+                                     "Quenelle au tofu (ne convient pas aux véganes ou végétaliens), préemballée"))
 
     def test_names(self):
         drop = ["Lasagnes à la bolognaise", "Pâté de campagne", "Quiche lorraine", "Tarte flambée (flammekueche)",
                 "Soupe de poisson", "Salade niçoise", "Pizza reine", "Bouillon de volaille, déshydraté",
-                "Croque-monsieur", "Gélatine alimentaire", "Terrine de campagne", "Hachis parmentier", "Caviar, osciètre"]
+                "Croque-monsieur", "Gélatine alimentaire", "Terrine de campagne", "Hachis parmentier", "Caviar, osciètre",
+                "Nuggets ou croquette panée de poulet (contenant du soja)", "Thon au naturel, soja"]
         for name in drop:
             self.assertTrue(c.veg_rule("entrées et plats composés", "-", "-", name), name)
         keep = [("Langue de chat", "Cat tongue biscuit"), ("Mâche, crue", "Lamb's lettuce, raw"),
@@ -118,7 +125,15 @@ class Vegetarian(unittest.TestCase):
                 ("Sauce tartare", "Tartare sauce"), ("Fond de tarte", "Pie crust"), ("Potage parmentier", "Leek soup"),
                 ("Oignons confits", "Onion confit"), ("Steak végétal au blé", "Plant-based steak"),
                 ("Terrine de légumes", "Vegetable terrine"), ("Streusel", "Streusel"), ("Bretzel", "Pretzel"),
-                ("Cervelle de canut", "Cervelle de canut"), ("Lasagnes aux légumes", "Vegetable lasagna")]
+                ("Cervelle de canut", "Cervelle de canut"), ("Lasagnes aux légumes", "Vegetable lasagna"),
+                ("Saucisse de soja", "Soy sausage"), ("Boulette végétale au soja et/ou blé", "Plant-based meatball"),
+                ("Pané soja, blé et fromage, type cordon bleu", "Breaded soy, wheat and cheese, cordon bleu type"),
+                ("Bouchées au soja et blé (ne convient pas aux véganes ou végétaliens)", "Soy and wheat bites"),
+                ("Groseille à maquereau, crue", "Gooseberry, raw"), ("Champignon, pleurote, crue", "Mushroom, oyster mushroom, raw"),
+                ("Tomate côtelée ou coeur de boeuf, crue", "Tomato, oxheart, raw"), ("Boulette d'Avesne", "Boulette d'Avesnes cheese"),
+                ("Lait de poule, sans alcool", "Eggnog, non-alcoholic"), ("Pain pour burger ou hot dog (bun), préemballé", "Burger bun"),
+                ("Sauce burger, préemballée", "Burger sauce"), ("Fromage pour tartiflette", "Cheese for tartiflette"),
+                ("Falafel ou boulette de pois-chiche et/ou fève, préemballé", "Falafel or chickpea and/or broad bean ball, prepacked")]
         for fr, en in keep:
             self.assertIsNone(c.veg_rule("entrées et plats composés", "-", "-", fr, en), fr)
 
@@ -170,6 +185,85 @@ class Build(unittest.TestCase):
             excluded = (out / "ciqual-excluded.tsv").read_text(encoding="utf-8").splitlines()
             self.assertEqual(len(excluded), 5)
             self.assertTrue(any(line.startswith("24000\t") and "override: test" in line for line in excluded))
+
+
+class Build2025(unittest.TestCase):
+    """The 2025 release as Zenodo has it: the English table (titles broken over lines, the slashes of the units
+    replaced by line breaks, a sheet of component titles) and XML files with the French names."""
+
+    COMPS = [(327, "ENERC", "Energy, Regulation EU No 1169/2011 (kJ/100g)", "Energie, Règlement UE N° 1169/2011 (kJ/100 g)"),
+             (328, "ENERC", "Energy, Regulation EU No 1169/2011 (kcal/100g)", "Energie, Règlement UE N° 1169/2011 (kcal/100 g)"),
+             (25000, "PROT", "Protein (g/100g)", "Protéines (g/100 g)"),
+             (31000, "CHO", "Carbohydrate (g/100g)", "Glucides (g/100 g)"),
+             (40000, "FAT", "Fat (g/100g)", "Lipides (g/100 g)"),
+             (34100, "FIBT", "Fibres (g/100g)", "Fibres alimentaires (g/100 g)"),
+             (56400, "FOLDFE", "Vitamin B9 or total folates, dietary folate equivalents, DFE (µg/100g)", "Vitamine B9, EFA (µg/100 g)"),
+             (56700, "FOL", "Vitamin B9 or total folates (µg/100g)", "Vitamine B9 ou folates totaux (µg/100 g)"),
+             (52100, "VITD2", "Vitamin D2 (ergocalciferol) (µg/100g)", "Vitamine D2 (µg/100 g)")]
+
+    def write(self, raw):
+        from openpyxl import Workbook
+
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "food composition"
+        heads = [t.replace("/", "\n").replace(" ", "\n", 2) for _, _, t, _ in self.COMPS]
+        ws.append(["alim_grp_code", "alim_ssgrp_code", "alim_ssssgrp_code", "alim_grp_nom_eng", "alim_ssgrp_nom_eng",
+                   "alim_ssssgrp_nom_eng", "alim_code", "alim_nom_eng", "alim_nom_sci", *heads, "Jones\nfactor"])
+        vals = ["1500", "357", "12", "60,1", "4", "7,5", "-", "< 0,2", "traces", "6.25"]
+        ws.append(["00", "0000", "000000", None, None, None, "24999", "Dessert (average)", None, *vals])
+        ws.append(["03", "0301", "000000", "cereal products", "breads", "-", "7110", "Bread, French bread", None, *vals])
+        ws.append(["04", "0401", "000000", "meat, egg and fish", "cooked meat", "-", "6100", "Beef, steak,\ngrilled", None, *vals])
+        ws.append(["04", "0410", "000000", "meat, egg and fish", "eggs", "-", "22000", "Quail egg, raw", None, *vals])
+        info = wb.create_sheet("INFOODS codes")
+        info.append(["INFDSTAG", "ORIGCPCD", "const_nom_eng"])
+        for code, tag, en, _ in reversed(self.COMPS):  # not in the order of the columns, as in the real file
+            info.append([tag, code, en])
+        wb.save(raw / "Table Ciqual 2025_ENG_2025_11_03.xlsx")
+
+        def xml(name, tag, recs):
+            body = "".join("<%s>%s</%s>" % (tag, "".join(f"<{k}> {v} </{k}>" for k, v in r.items()), tag) for r in recs)
+            (raw / name).write_text(f'<?xml version="1.0" encoding="UTF-8"?><TABLE>{body}</TABLE>', encoding="utf-8")
+
+        xml("alim_2025_11_03.xml", "ALIM", [
+            {"alim_code": 7110, "alim_nom_fr": "Pain, baguette, courante", "alim_nom_eng": "Bread, French bread"},
+            {"alim_code": 6100, "alim_nom_fr": "Boeuf, steak, grillé", "alim_nom_eng": "Beef, steak, grilled"},
+            {"alim_code": 22000, "alim_nom_fr": "Oeuf de caille, cru", "alim_nom_eng": "Quail egg, raw"},
+            {"alim_code": 24999, "alim_nom_fr": "Dessert (aliment moyen)", "alim_nom_eng": "Dessert (average)"}])
+        xml("alim_grp_2025_11_03.xml", "ALIM_GRP", [
+            {"alim_grp_code": "03", "alim_grp_nom_fr": "produits céréaliers", "alim_grp_nom_eng": "cereal products",
+             "alim_ssgrp_code": "0301", "alim_ssgrp_nom_fr": "pains", "alim_ssgrp_nom_eng": "breads"},
+            {"alim_grp_code": "04", "alim_grp_nom_fr": "viandes, œufs, poissons", "alim_grp_nom_eng": "meat, egg and fish",
+             "alim_ssgrp_code": "0410", "alim_ssgrp_nom_fr": "œufs", "alim_ssgrp_nom_eng": "eggs"}])
+        xml("const_2025_11_03.xml", "CONST", [{"const_code": c, "const_nom_fr": fr.replace("&", "&amp;")} for c, _, _, fr in self.COMPS])
+
+    def test_bundle(self):
+        with tempfile.TemporaryDirectory() as d:
+            raw, out = Path(d) / "raw", Path(d) / "out"
+            raw.mkdir()
+            out.mkdir()
+            self.write(raw)
+            stats = c.build(raw, out, log=lambda *_: None)
+            self.assertEqual((stats["read"], stats["kept"], stats["excluded"]), (4, 3, 1))
+            self.assertEqual(stats["unknown"], [])
+            index = json.loads((out / "ciqual-index.json").read_text(encoding="utf-8"))
+            self.assertEqual(index["version"], "2025-11-03")
+            rows = {f[0]: f for f in index["foods"]}
+            self.assertEqual(rows[7110][:6], [7110, "Pain, baguette, courante", "Bread, French bread", "03", "0301", ""])
+            self.assertEqual(rows[7110][6:], [357, 12, 60.1, 4, 7.5])
+            self.assertEqual(rows[24999][1:6], ["Dessert (aliment moyen)", "Dessert (average)", "", "", ""], "no group")
+            self.assertIn(22000, rows, "an egg named after its bird stays")
+            nut = json.loads((out / "ciqual-nutrients.json").read_text(encoding="utf-8"))
+            self.assertEqual(nut["keys"], ["kj", "kcal", "protein", "carbs", "fat", "fibre", "vit_b9_dfe", "vit_b9", "vit_d2"])
+            col = dict(zip(nut["keys"], nut["values"]))
+            self.assertEqual((col["vit_b9_dfe"][0], col["vit_b9"][0], col["vit_d2"][0]), (None, "<0.2", "t"))
+            comps = json.loads((out / "ciqual-components.json").read_text(encoding="utf-8"))["components"]
+            self.assertEqual(comps[1], {"key": "kcal", "fr": "Energie, Règlement UE N° 1169/2011",
+                                        "en": "Energy, Regulation EU No 1169/2011", "unit": "kcal"})
+            groups = json.loads((out / "ciqual-groups.json").read_text(encoding="utf-8"))["groups"]
+            self.assertEqual([(g["code"], g["fr"], g["en"], g["n"]) for g in groups],
+                             [("03", "produits céréaliers", "cereal products", 1), ("04", "viandes, œufs, poissons", "meat, egg and fish", 1)])
+            self.assertEqual(groups[1]["sub"][0]["fr"], "œufs")
 
 
 if __name__ == "__main__":

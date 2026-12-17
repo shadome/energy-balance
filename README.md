@@ -107,7 +107,7 @@ Tests: `cargo test` (logic), `python3 -m unittest tools/test_ciqual.py` (the Ciq
 
 ### The Ciqual food table
 The app comes with the French food composition table **Ciqual 2025** (Anses), vegetarian, in `data/ciqual-*.json`. It is loaded at start, cached for offline use under its own version, and kept in memory rather than in the phone's storage. It is built in two steps:
-1. **Fetch:** on GitHub, Actions → *Fetch Ciqual* → *Run workflow*. It downloads the official files from Recherche Data Gouv into `data/raw/` with their checksums and commits them.
+1. **Fetch:** on GitHub, Actions → *Fetch Ciqual* → *Run workflow* (`tools/ciqual_fetch.py`). It downloads the official files into `data/raw/`, checks them against the published checksums, and commits them with `SOURCES.tsv` (where each came from). It tries Recherche Data Gouv first, then the Ciqual team's Zenodo deposit, which has the English table and the XML files with the French names.
 2. **Import:** `pip install openpyxl`, then `python3 tools/ciqual.py`. It writes:
    - `ciqual-index.json`: names, groups, and kcal, protein, carbs, fat and fibre per 100 g;
    - `ciqual-nutrients.json`: every component of every food;
@@ -117,10 +117,10 @@ The app comes with the French food composition table **Ciqual 2025** (Anses), ve
 
    Then `./build.sh`. Tests: `python3 -m unittest tools/test_ciqual.py`.
 
-Meat, fish, seafood and baby food are left out: the meat and fish subgroups whole (eggs and meat substitutes stay), and elsewhere any food whose French or English name has a meat or fish word, unless it says it is plant-based. A wrong call is fixed by hand in `data/ciqual-veg-overrides.tsv` (Ciqual code, `keep` or `drop`, why). In the files, an unknown value is `null`, traces are `"t"` and "less than x" is `"<x"`; both count as 0 in totals.
+The 2025 bundle has 2,376 of Ciqual's 3,484 foods, with 74 components each. Meat, fish, seafood and baby food are left out: the meat and fish subgroups whole (eggs and meat substitutes stay), and elsewhere any food whose French or English name has a meat or fish word, unless it says it is plant-based. Dishes, sauces and averages usually made with meat or fish, and sweets made with gelatin, are left out by hand. A wrong call is fixed by hand in `data/ciqual-veg-overrides.tsv` (Ciqual code, `keep` or `drop`, why). In the files, an unknown value is `null`, traces are `"t"` and "less than x" is `"<x"`; both count as 0 in totals.
 
 ## Credits
-- Food composition data: Anses. 2025. *Table de composition nutritionnelle des aliments Ciqual*. DOI [10.57745/RDMHWY](https://doi.org/10.57745/RDMHWY). [Licence Ouverte / Etalab 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/). Filtered (vegetarian) and reformatted.
+- Food composition data: Anses. 2025. *Table de composition nutritionnelle des aliments Ciqual*. DOI [10.57745/RDMHWY](https://doi.org/10.57745/RDMHWY). [Licence Ouverte / Etalab 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/). The files come from the Ciqual team's deposit on [Zenodo](https://zenodo.org/records/17550133) (CC BY 4.0). Filtered (vegetarian) and reformatted.
 - Product data from [Open Food Facts](https://world.openfoodfacts.org), Open Database License.
 - Fonts: Big Shoulders Display and Barlow Semi Condensed, SIL Open Font License.
 - Activity icons and food glyphs from [Lucide](https://lucide.dev) (ISC License), and one of each from [Tabler Icons](https://tabler.io/icons) (MIT License); the licence texts are in `src/sport_icons.rs` and `src/food_icons.rs`.

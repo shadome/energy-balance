@@ -3,8 +3,8 @@
 const CACHE = 'energy-balance-3db6783afd';
 const ASSETS = ["./","./index.html","./manifest.webmanifest","./style.css","./fonts/barlow-semi-condensed-500.woff2","./fonts/barlow-semi-condensed-600.woff2","./fonts/barlow-semi-condensed-700.woff2","./fonts/big-shoulders-display.woff2","./icons/apple-touch-icon.png","./icons/favicon-32.png","./icons/icon-192.png","./icons/icon-512.png","./icons/icon-maskable-192.png","./icons/icon-maskable-512.png","./pkg/energy_balance.js","./pkg/energy_balance_bg.wasm"];
 // The Ciqual food table: its own cache, named after its content, kept across app updates while it is unchanged.
-const DATA_CACHE = 'energy-balance-data-fcf33dfbe1';
-const DATA = [];
+const DATA_CACHE = 'energy-balance-data-52832ebee6';
+const DATA = ["./data/ciqual-components.json","./data/ciqual-groups.json","./data/ciqual-index.json","./data/ciqual-nutrients.json"];
 
 async function cacheData() {
   const c = await caches.open(DATA_CACHE);

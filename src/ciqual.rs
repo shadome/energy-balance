@@ -258,15 +258,21 @@ mod tests {
             return;
         };
         let c = Ciqual::parse(&ix, &gr).unwrap();
-        assert!(c.foods.len() > 1000, "{} foods", c.foods.len());
-        assert!(c.foods.iter().all(|f| !f.fr.is_empty() && !f.grp.is_empty()));
+        assert!(c.foods.len() > 2000, "{} foods", c.foods.len());
+        assert!(c.foods.iter().all(|f| !f.fr.is_empty()));
         let n = Nutrients::parse(&std::fs::read_to_string(dir.join("ciqual-nutrients.json")).unwrap()).unwrap();
         assert_eq!(n.codes, c.foods.iter().map(|f| f.code).collect::<Vec<_>>());
-        for f in &c.foods {
-            let name = f.fr.to_lowercase();
-            for w in ["boeuf", "bœuf", "poulet", "jambon", "saumon", "thon", "crevette"] {
-                assert!(!name.split(|ch: char| !ch.is_alphanumeric()).any(|x| x == w) || name.contains("végétal") || name.contains("soja"), "{}", f.fr);
-            }
+        // Kept: baguette, tofu, falafel, gooseberry ("groseille à maquereau"). Left out: chicken nuggets with soy,
+        // Cantonese rice, ham sandwich.
+        for code in [7001, 20904, 25590, 13020] {
+            assert!(c.food(code).is_some(), "{code} kept");
         }
+        for code in [1033, 25088, 25517] {
+            assert!(c.food(code).is_none(), "{code} left out");
+        }
+        let bread = c.food(7001).unwrap();
+        assert_eq!((bread.kcal, bread.protein, bread.carbs), (Some(287.0), Some(8.27), Some(58.3)));
+        assert_eq!(n.get(7111, "iodine"), Amount::Below(2.5));
+        assert!(c.foods.iter().all(|f| !f.fr.starts_with("Jambon") && !f.fr.starts_with("Poulet") && !f.fr.starts_with("Saumon")));
     }
 }

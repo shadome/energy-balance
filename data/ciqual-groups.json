@@ -1,0 +1,852 @@
+{
+ "version": "2025-11-03",
+ "source": "Anses. 2025. Table de composition nutritionnelle des aliments Ciqual. DOI 10.57745/RDMHWY",
+ "licence": "Licence Ouverte / Etalab 2.0",
+ "note": "Filtered (vegetarian: no meat, fish or seafood; no baby food) and reformatted for Energy Balance.",
+ "groups": [
+  {
+   "code": "01",
+   "fr": "entrées et plats composés",
+   "en": "starters and dishes",
+   "n": 149,
+   "sub": [
+    {
+     "code": "0101",
+     "fr": "salades composées et crudités",
+     "en": "mixed salads",
+     "n": 17,
+     "sub": []
+    },
+    {
+     "code": "0102",
+     "fr": "soupes",
+     "en": "soups",
+     "n": 36,
+     "sub": []
+    },
+    {
+     "code": "0103",
+     "fr": "plats composés",
+     "en": "dishes",
+     "n": 68,
+     "sub": [
+      {
+       "code": "010303",
+       "fr": "plats de viande et légumes/légumineuses",
+       "en": "meat dishes, with vegetables/legume",
+       "n": 2,
+       "sub": []
+      },
+      {
+       "code": "010306",
+       "fr": "plats de légumes/légumineuses",
+       "en": "vegetable/legume dishes",
+       "n": 23,
+       "sub": []
+      },
+      {
+       "code": "010307",
+       "fr": "plats de céréales/pâtes",
+       "en": "pasta or cereal dishes",
+       "n": 17,
+       "sub": []
+      },
+      {
+       "code": "010308",
+       "fr": "plats de fromage",
+       "en": "cheese dishes",
+       "n": 5,
+       "sub": []
+      },
+      {
+       "code": "010309",
+       "fr": "autres plats végétariens",
+       "en": "other vegetarian dishes",
+       "n": 21,
+       "sub": []
+      }
+     ]
+    },
+    {
+     "code": "0104",
+     "fr": "pizzas, tartes et crêpes salées",
+     "en": "pizzas, crepe and pies",
+     "n": 15,
+     "sub": []
+    },
+    {
+     "code": "0105",
+     "fr": "sandwichs",
+     "en": "sandwiches",
+     "n": 9,
+     "sub": []
+    },
+    {
+     "code": "0106",
+     "fr": "feuilletées et autres entrées",
+     "en": "savoury pastries and other starters",
+     "n": 4,
+     "sub": []
+    }
+   ]
+  },
+  {
+   "code": "02",
+   "fr": "fruits, légumes, légumineuses et oléagineux",
+   "en": "fruits, vegetables, legumes and nuts",
+   "n": 651,
+   "sub": [
+    {
+     "code": "0201",
+     "fr": "légumes",
+     "en": "vegetables",
+     "n": 314,
+     "sub": [
+      {
+       "code": "020101",
+       "fr": "légumes crus",
+       "en": "vegetables, raw",
+       "n": 134,
+       "sub": []
+      },
+      {
+       "code": "020102",
+       "fr": "légumes cuits",
+       "en": "vegetables, cooked",
+       "n": 135,
+       "sub": []
+      },
+      {
+       "code": "020103",
+       "fr": "légumes séchés ou déshydratés",
+       "en": "vegetables, dried or dehydrated",
+       "n": 6,
+       "sub": []
+      },
+      {
+       "code": "020104",
+       "fr": "légumes et leurs produits de la Martinique",
+       "en": "vegetables from Martinique and their products",
+       "n": 37,
+       "sub": []
+      },
+      {
+       "code": "020105",
+       "fr": "légumes et leurs produits de la Réunion",
+       "en": "vegetables from Reunion Island and their products",
+       "n": 2,
+       "sub": []
+      }
+     ]
+    },
+    {
+     "code": "0202",
+     "fr": "pommes de terre et autres tubercules",
+     "en": "potatoes and other tubers",
+     "n": 55,
+     "sub": []
+    },
+    {
+     "code": "0203",
+     "fr": "légumineuses",
+     "en": "legumes",
+     "n": 38,
+     "sub": [
+      {
+       "code": "020301",
+       "fr": "légumineuses cuites",
+       "en": "legumes, cooked",
+       "n": 21,
+       "sub": []
+      },
+      {
+       "code": "020302",
+       "fr": "légumineuses fraîches",
+       "en": "legumes, raw",
+       "n": 5,
+       "sub": []
+      },
+      {
+       "code": "020303",
+       "fr": "légumineuses sèches",
+       "en": "legumes, dried",
+       "n": 12,
+       "sub": []
+      }
+     ]
+    },
+    {
+     "code": "0204",
+     "fr": "fruits",
+     "en": "fruits",
+     "n": 191,
+     "sub": [
+      {
+       "code": "020401",
+       "fr": "fruits crus",
+       "en": "fresh fruits",
+       "n": 89,
+       "sub": []
+      },
+      {
+       "code": "020402",
+       "fr": "compotes et assimilés",
+       "en": "puréed fruits",
+       "n": 26,
+       "sub": []
+      },
+      {
+       "code": "020403",
+       "fr": "fruits appertisés",
+       "en": "canned fruits",
+       "n": 19,
+       "sub": []
+      },
+      {
+       "code": "020404",
+       "fr": "fruits séchés",
+       "en": "dried fruits",
+       "n": 13,
+       "sub": []
+      },
+      {
+       "code": "020405",
+       "fr": "fruits et leurs produits de la Martinique",
+       "en": "fruits from Martinique and their products",
+       "n": 41,
+       "sub": []
+      },
+      {
+       "code": "020406",
+       "fr": "fruits et leurs produits de la Réunion",
+       "en": "fruits from Reunion Island and their products",
+       "n": 3,
+       "sub": []
+      }
+     ]
+    },
+    {
+     "code": "0205",
+     "fr": "fruits à coque et graines oléagineuses",
+     "en": "nuts and seeds",
+     "n": 53,
+     "sub": []
+    }
+   ]
+  },
+  {
+   "code": "03",
+   "fr": "produits céréaliers",
+   "en": "cereal products",
+   "n": 212,
+   "sub": [
+    {
+     "code": "0301",
+     "fr": "pâtes, riz et céréales",
+     "en": "pasta, rice and grains",
+     "n": 68,
+     "sub": [
+      {
+       "code": "030101",
+       "fr": "pâtes, riz et céréales cuits",
+       "en": "pasta, rice and grains, cooked",
+       "n": 31,
+       "sub": []
+      },
+      {
+       "code": "030102",
+       "fr": "pâtes, riz et céréales crus",
+       "en": "pasta, rice and grains, raw",
+       "n": 37,
+       "sub": []
+      }
+     ]
+    },
+    {
+     "code": "0302",
+     "fr": "pains et assimilés",
+     "en": "breads and similar",
+     "n": 75,
+     "sub": [
+      {
+       "code": "030201",
+       "fr": "pains",
+       "en": "breads",
+       "n": 40,
+       "sub": []
+      },
+      {
+       "code": "030202",
+       "fr": "biscottes et pains grillés",
+       "en": "rusks",
+       "n": 35,
+       "sub": []
+      }
+     ]
+    },
+    {
+     "code": "0303",
+     "fr": "biscuits apéritifs",
+     "en": "savoury biscuits",
+     "n": 26,
+     "sub": []
+    },
+    {
+     "code": "0304",
+     "fr": "farines",
+     "en": "flours",
+     "n": 22,
+     "sub": []
+    },
+    {
+     "code": "0305",
+     "fr": "pâtes à tarte",
+     "en": "pastry dough",
+     "n": 21,
+     "sub": []
+    }
+   ]
+  },
+  {
+   "code": "04",
+   "fr": "viandes, oeufs, poissons",
+   "en": "meat, egg and fish",
+   "n": 27,
+   "sub": [
+    {
+     "code": "0403",
+     "fr": "charcuteries et alternatives végétales",
+     "en": "delicatessen meat and similar",
+     "n": 5,
+     "sub": [
+      {
+       "code": "040309",
+       "fr": "alternatives végétales aux charcuteries",
+       "en": "plant-based alternatives to delicatessen",
+       "n": 5,
+       "sub": []
+      }
+     ]
+    },
+    {
+     "code": "0410",
+     "fr": "oeufs",
+     "en": "eggs",
+     "n": 22,
+     "sub": [
+      {
+       "code": "041001",
+       "fr": "oeufs cuits",
+       "en": "eggs, cooked",
+       "n": 7,
+       "sub": []
+      },
+      {
+       "code": "041002",
+       "fr": "oeufs crus",
+       "en": "eggs, raw",
+       "n": 7,
+       "sub": []
+      },
+      {
+       "code": "041003",
+       "fr": "omelettes et autres ovoproduits",
+       "en": "omelettes and other egg products",
+       "n": 8,
+       "sub": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "code": "05",
+   "fr": "produits laitiers",
+   "en": "milk and milk products",
+   "n": 355,
+   "sub": [
+    {
+     "code": "0501",
+     "fr": "laits",
+     "en": "milk",
+     "n": 25,
+     "sub": [
+      {
+       "code": "050101",
+       "fr": "laits de vaches liquides (non concentrés)",
+       "en": "milk from cow, liquid (not concentrated)",
+       "n": 14,
+       "sub": []
+      },
+      {
+       "code": "050102",
+       "fr": "laits autres que de vache",
+       "en": "milk, other than from cow",
+       "n": 6,
+       "sub": []
+      },
+      {
+       "code": "050103",
+       "fr": "laits de vache concentrés ou en poudre",
+       "en": "milk from cow, concentrated or in powder",
+       "n": 5,
+       "sub": []
+      }
+     ]
+    },
+    {
+     "code": "0502",
+     "fr": "produits laitiers frais et alternatives végétales",
+     "en": "dairy products",
+     "n": 159,
+     "sub": [
+      {
+       "code": "050201",
+       "fr": "yaourts et spécialités laitières type yaourt",
+       "en": "yoghurts",
+       "n": 60,
+       "sub": []
+      },
+      {
+       "code": "050202",
+       "fr": "fromages blancs",
+       "en": "fromages blanc",
+       "n": 38,
+       "sub": []
+      },
+      {
+       "code": "050203",
+       "fr": "desserts lactés",
+       "en": "dairy desserts",
+       "n": 34,
+       "sub": []
+      },
+      {
+       "code": "050204",
+       "fr": "autres desserts",
+       "en": "other desserts",
+       "n": 12,
+       "sub": []
+      },
+      {
+       "code": "050205",
+       "fr": "desserts végétaux",
+       "en": "plant-based desserts",
+       "n": 15,
+       "sub": []
+      }
+     ]
+    },
+    {
+     "code": "0503",
+     "fr": "fromages et alternatives végétales",
+     "en": "cheese and similar",
+     "n": 156,
+     "sub": [
+      {
+       "code": "050301",
+       "fr": "fromages à pâte molle",
+       "en": "soft cheeses",
+       "n": 55,
+       "sub": []
+      },
+      {
+       "code": "050302",
+       "fr": "fromages à pâte persillée",
+       "en": "blue cheeses",
+       "n": 9,
+       "sub": []
+      },
+      {
+       "code": "050303",
+       "fr": "fromages à pâte pressée ou dure",
+       "en": "hard or pressed cheeses",
+       "n": 52,
+       "sub": []
+      },
+      {
+       "code": "050304",
+       "fr": "fromage fondus",
+       "en": "processed cheeses",
+       "n": 11,
+       "sub": []
+      },
+      {
+       "code": "050305",
+       "fr": "autres fromages et spécialités",
+       "en": "uncured cheeses and similar",
+       "n": 24,
+       "sub": []
+      },
+      {
+       "code": "050306",
+       "fr": "alternatives végétales aux fromages",
+       "en": "plant-based alternatives to cheese",
+       "n": 3,
+       "sub": []
+      }
+     ]
+    },
+    {
+     "code": "0504",
+     "fr": "crèmes et spécialités à base de crème",
+     "en": "cream and similar",
+     "n": 15,
+     "sub": []
+    }
+   ]
+  },
+  {
+   "code": "06",
+   "fr": "eaux et autres boissons",
+   "en": "beverages",
+   "n": 325,
+   "sub": [
+    {
+     "code": "0601",
+     "fr": "eaux",
+     "en": "water",
+     "n": 88,
+     "sub": []
+    },
+    {
+     "code": "0602",
+     "fr": "boissons sans alcool",
+     "en": "non-alcoholic beverages",
+     "n": 187,
+     "sub": [
+      {
+       "code": "060201",
+       "fr": "jus",
+       "en": "juices",
+       "n": 45,
+       "sub": []
+      },
+      {
+       "code": "060202",
+       "fr": "nectars",
+       "en": "nectars",
+       "n": 19,
+       "sub": []
+      },
+      {
+       "code": "060203",
+       "fr": "boissons rafraîchissantes sans alcool",
+       "en": "soft drinks",
+       "n": 69,
+       "sub": []
+      },
+      {
+       "code": "060204",
+       "fr": "boissons rafraîchissantes lactées",
+       "en": "dairy beverages",
+       "n": 8,
+       "sub": []
+      },
+      {
+       "code": "060205",
+       "fr": "boissons végétales",
+       "en": "plant-based beverages",
+       "n": 15,
+       "sub": []
+      },
+      {
+       "code": "060206",
+       "fr": "café, thé, cacao etc. prêts à consommer",
+       "en": "coffee, tea, cocoa beverages, etc. ready to drink",
+       "n": 15,
+       "sub": []
+      },
+      {
+       "code": "060207",
+       "fr": "boissons à reconstituer",
+       "en": "beverages, to reconstitute",
+       "n": 16,
+       "sub": []
+      }
+     ]
+    },
+    {
+     "code": "0603",
+     "fr": "boisson alcoolisées",
+     "en": "alcoholic beverages",
+     "n": 50,
+     "sub": [
+      {
+       "code": "060301",
+       "fr": "vins",
+       "en": "wines",
+       "n": 9,
+       "sub": []
+      },
+      {
+       "code": "060302",
+       "fr": "bières et cidres",
+       "en": "beers and ciders",
+       "n": 15,
+       "sub": []
+      },
+      {
+       "code": "060303",
+       "fr": "liqueurs et alcools",
+       "en": "liqueurs and spirits",
+       "n": 17,
+       "sub": []
+      },
+      {
+       "code": "060304",
+       "fr": "cocktails",
+       "en": "cocktails",
+       "n": 9,
+       "sub": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "code": "07",
+   "fr": "produits sucrés",
+   "en": "sugar and confectionery",
+   "n": 357,
+   "sub": [
+    {
+     "code": "0701",
+     "fr": "sucres, miels et assimilés",
+     "en": "sugars and honey",
+     "n": 15,
+     "sub": []
+    },
+    {
+     "code": "0702",
+     "fr": "chocolats et produits à base de chocolat",
+     "en": "chocolate and chocolate products",
+     "n": 29,
+     "sub": []
+    },
+    {
+     "code": "0703",
+     "fr": "confiseries non chocolatées",
+     "en": "non-chocolate confectionery",
+     "n": 23,
+     "sub": []
+    },
+    {
+     "code": "0704",
+     "fr": "confitures et assimilés",
+     "en": "jam",
+     "n": 29,
+     "sub": []
+    },
+    {
+     "code": "0705",
+     "fr": "viennoiseries",
+     "en": "Viennese pastries",
+     "n": 26,
+     "sub": []
+    },
+    {
+     "code": "0706",
+     "fr": "biscuits sucrés",
+     "en": "sweet biscuits",
+     "n": 80,
+     "sub": []
+    },
+    {
+     "code": "0707",
+     "fr": "céréales de petit-déjeuner",
+     "en": "breakfast cereals",
+     "n": 53,
+     "sub": []
+    },
+    {
+     "code": "0708",
+     "fr": "barres céréalières",
+     "en": "cereal bars",
+     "n": 8,
+     "sub": []
+    },
+    {
+     "code": "0709",
+     "fr": "gâteaux et pâtisseries",
+     "en": "cakes and pastry",
+     "n": 94,
+     "sub": []
+    }
+   ]
+  },
+  {
+   "code": "08",
+   "fr": "glaces et sorbets",
+   "en": "ice cream and sorbet",
+   "n": 30,
+   "sub": [
+    {
+     "code": "0801",
+     "fr": "glaces",
+     "en": "ice cream",
+     "n": 12,
+     "sub": []
+    },
+    {
+     "code": "0802",
+     "fr": "sorbets",
+     "en": "sorbet",
+     "n": 5,
+     "sub": []
+    },
+    {
+     "code": "0803",
+     "fr": "desserts glacés",
+     "en": "frozen desserts",
+     "n": 12,
+     "sub": []
+    }
+   ]
+  },
+  {
+   "code": "09",
+   "fr": "matières grasses",
+   "en": "fats and oils",
+   "n": 62,
+   "sub": [
+    {
+     "code": "0901",
+     "fr": "beurres",
+     "en": "butters",
+     "n": 13,
+     "sub": []
+    },
+    {
+     "code": "0902",
+     "fr": "huiles et graisses végétales",
+     "en": "vegetable oils",
+     "n": 33,
+     "sub": []
+    },
+    {
+     "code": "0903",
+     "fr": "margarines",
+     "en": "margarines",
+     "n": 16,
+     "sub": []
+    }
+   ]
+  },
+  {
+   "code": "10",
+   "fr": "aides culinaires et ingrédients divers",
+   "en": "miscellaneous",
+   "n": 207,
+   "sub": [
+    {
+     "code": "1001",
+     "fr": "sauces",
+     "en": "sauces",
+     "n": 63,
+     "sub": [
+      {
+       "code": "100101",
+       "fr": "sauces froides",
+       "en": "cold sauces",
+       "n": 29,
+       "sub": []
+      },
+      {
+       "code": "100102",
+       "fr": "sauces chaudes",
+       "en": "warm sauces",
+       "n": 30,
+       "sub": []
+      },
+      {
+       "code": "100103",
+       "fr": "sauces sucrées",
+       "en": "dessert sauces",
+       "n": 3,
+       "sub": []
+      }
+     ]
+    },
+    {
+     "code": "1002",
+     "fr": "condiments",
+     "en": "condiments",
+     "n": 16,
+     "sub": []
+    },
+    {
+     "code": "1003",
+     "fr": "aides culinaires",
+     "en": "cooking aids",
+     "n": 28,
+     "sub": []
+    },
+    {
+     "code": "1004",
+     "fr": "sels",
+     "en": "salts",
+     "n": 6,
+     "sub": []
+    },
+    {
+     "code": "1005",
+     "fr": "épices",
+     "en": "spices",
+     "n": 23,
+     "sub": []
+    },
+    {
+     "code": "1006",
+     "fr": "herbes",
+     "en": "herbs",
+     "n": 32,
+     "sub": [
+      {
+       "code": "100601",
+       "fr": "herbes fraîches",
+       "en": "fresh herbs",
+       "n": 16,
+       "sub": []
+      },
+      {
+       "code": "100602",
+       "fr": "herbes séchées",
+       "en": "dried herbs",
+       "n": 16,
+       "sub": []
+      }
+     ]
+    },
+    {
+     "code": "1007",
+     "fr": "algues",
+     "en": "seaweed",
+     "n": 20,
+     "sub": []
+    },
+    {
+     "code": "1008",
+     "fr": "denrées destinées à une alimentation particulière",
+     "en": "foods for particular nutritional uses",
+     "n": 4,
+     "sub": []
+    },
+    {
+     "code": "1009",
+     "fr": "ingrédients pour végétariens",
+     "en": "ingredients for vegetarian",
+     "n": 8,
+     "sub": []
+    },
+    {
+     "code": "1010",
+     "fr": "tartinables végétariens",
+     "en": "plant-based spreads",
+     "n": 7,
+     "sub": []
+    }
+   ]
+  }
+ ]
+}

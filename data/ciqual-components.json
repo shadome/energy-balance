@@ -1,0 +1,452 @@
+{
+ "version": "2025-11-03",
+ "source": "Anses. 2025. Table de composition nutritionnelle des aliments Ciqual. DOI 10.57745/RDMHWY",
+ "licence": "Licence Ouverte / Etalab 2.0",
+ "note": "Filtered (vegetarian: no meat, fish or seafood; no baby food) and reformatted for Energy Balance.",
+ "components": [
+  {
+   "key": "kj",
+   "fr": "Energie, Règlement UE N° 1169/2011",
+   "en": "Energy, Regulation EU No 1169/2011",
+   "unit": "kJ"
+  },
+  {
+   "key": "kcal",
+   "fr": "Energie, Règlement UE N° 1169/2011",
+   "en": "Energy, Regulation EU No 1169/2011",
+   "unit": "kcal"
+  },
+  {
+   "key": "kj_jones",
+   "fr": "Energie, N x facteur Jones, avec fibres",
+   "en": "Energy, N x Jones' factor, with fibres",
+   "unit": "kJ"
+  },
+  {
+   "key": "kcal_jones",
+   "fr": "Energie, N x facteur Jones, avec fibres",
+   "en": "Energy, N x Jones' factor, with fibres",
+   "unit": "kcal"
+  },
+  {
+   "key": "water",
+   "fr": "Eau",
+   "en": "Water",
+   "unit": "g"
+  },
+  {
+   "key": "protein",
+   "fr": "Protéines, N x facteur de Jones",
+   "en": "Protein",
+   "unit": "g"
+  },
+  {
+   "key": "protein_625",
+   "fr": "Protéines, N x 6.25",
+   "en": "Protein, crude, N x 6.25",
+   "unit": "g"
+  },
+  {
+   "key": "carbs",
+   "fr": "Glucides",
+   "en": "Carbohydrate",
+   "unit": "g"
+  },
+  {
+   "key": "fat",
+   "fr": "Lipides",
+   "en": "Fat",
+   "unit": "g"
+  },
+  {
+   "key": "sugars",
+   "fr": "Sucres",
+   "en": "Sugars",
+   "unit": "g"
+  },
+  {
+   "key": "fructose",
+   "fr": "Fructose",
+   "en": "Fructose",
+   "unit": "g"
+  },
+  {
+   "key": "galactose",
+   "fr": "Galactose",
+   "en": "Galactose",
+   "unit": "g"
+  },
+  {
+   "key": "glucose",
+   "fr": "Glucose",
+   "en": "Glucose",
+   "unit": "g"
+  },
+  {
+   "key": "lactose",
+   "fr": "Lactose",
+   "en": "Lactose",
+   "unit": "g"
+  },
+  {
+   "key": "maltose",
+   "fr": "Maltose",
+   "en": "Maltose",
+   "unit": "g"
+  },
+  {
+   "key": "sucrose",
+   "fr": "Saccharose",
+   "en": "Sucrose",
+   "unit": "g"
+  },
+  {
+   "key": "starch",
+   "fr": "Amidon",
+   "en": "Starch",
+   "unit": "g"
+  },
+  {
+   "key": "fibre",
+   "fr": "Fibres alimentaires",
+   "en": "Fibres",
+   "unit": "g"
+  },
+  {
+   "key": "polyols",
+   "fr": "Polyols totaux",
+   "en": "Polyols",
+   "unit": "g"
+  },
+  {
+   "key": "ash",
+   "fr": "Cendres",
+   "en": "Ash",
+   "unit": "g"
+  },
+  {
+   "key": "alcohol",
+   "fr": "Alcool (éthanol)",
+   "en": "Alcohol",
+   "unit": "g"
+  },
+  {
+   "key": "organic_acids",
+   "fr": "Acides organiques",
+   "en": "Organic acids",
+   "unit": "g"
+  },
+  {
+   "key": "sat_fat",
+   "fr": "AG saturés",
+   "en": "FA saturated",
+   "unit": "g"
+  },
+  {
+   "key": "mufa",
+   "fr": "AG monoinsaturés",
+   "en": "FA mono",
+   "unit": "g"
+  },
+  {
+   "key": "pufa",
+   "fr": "AG polyinsaturés",
+   "en": "FA poly",
+   "unit": "g"
+  },
+  {
+   "key": "fa_4_0",
+   "fr": "AG 4:0, butyrique",
+   "en": "FA 4:0",
+   "unit": "g"
+  },
+  {
+   "key": "fa_6_0",
+   "fr": "AG 6:0, caproïque",
+   "en": "FA 6:0",
+   "unit": "g"
+  },
+  {
+   "key": "fa_8_0",
+   "fr": "AG 8:0, caprylique",
+   "en": "FA 8:0",
+   "unit": "g"
+  },
+  {
+   "key": "fa_10_0",
+   "fr": "AG 10:0, caprique",
+   "en": "FA 10:0",
+   "unit": "g"
+  },
+  {
+   "key": "fa_12_0",
+   "fr": "AG 12:0, laurique",
+   "en": "FA 12:0",
+   "unit": "g"
+  },
+  {
+   "key": "fa_14_0",
+   "fr": "AG 14:0, myristique",
+   "en": "FA 14:0",
+   "unit": "g"
+  },
+  {
+   "key": "fa_16_0",
+   "fr": "AG 16:0, palmitique",
+   "en": "FA 16:0",
+   "unit": "g"
+  },
+  {
+   "key": "fa_18_0",
+   "fr": "AG 18:0, stéarique",
+   "en": "FA 18:0",
+   "unit": "g"
+  },
+  {
+   "key": "fa_18_1_n9",
+   "fr": "AG 18:1 9c (n-9), oléique",
+   "en": "FA 18:1 n-9 cis",
+   "unit": "g"
+  },
+  {
+   "key": "fa_18_2_n6",
+   "fr": "AG 18:2 9c,12c (n-6), linoléique",
+   "en": "FA 18:2 9c,12c (n-6)",
+   "unit": "g"
+  },
+  {
+   "key": "fa_18_3_n3",
+   "fr": "AG 18:3 c9,c12,c15 (n-3), alpha-linolénique",
+   "en": "FA 18:3 c9,c12,c15 (n-3)",
+   "unit": "g"
+  },
+  {
+   "key": "fa_20_4_n6",
+   "fr": "AG 20:4 5c,8c,11c,14c (n-6), arachidonique",
+   "en": "FA 20:4 5c,8c,11c,14c (n-6)",
+   "unit": "g"
+  },
+  {
+   "key": "fa_20_5_n3",
+   "fr": "AG 20:5 5c,8c,11c,14c,17c (n-3) EPA",
+   "en": "FA 20:5 5c,8c,11c,14c,17c (n-3) EPA",
+   "unit": "g"
+  },
+  {
+   "key": "fa_22_6_n3",
+   "fr": "AG 22:6 4c,7c,10c,13c,16c,19c (n-3) DHA",
+   "en": "FA 22:6 4c,7c,10c,13c,16c,19c (n-3) DHA",
+   "unit": "g"
+  },
+  {
+   "key": "cholesterol",
+   "fr": "Cholestérol",
+   "en": "Cholesterol",
+   "unit": "mg"
+  },
+  {
+   "key": "salt",
+   "fr": "Sel chlorure de sodium",
+   "en": "Salt",
+   "unit": "g"
+  },
+  {
+   "key": "calcium",
+   "fr": "Calcium",
+   "en": "Calcium",
+   "unit": "mg"
+  },
+  {
+   "key": "chloride",
+   "fr": "Chlorure",
+   "en": "Chloride",
+   "unit": "mg"
+  },
+  {
+   "key": "copper",
+   "fr": "Cuivre",
+   "en": "Copper",
+   "unit": "mg"
+  },
+  {
+   "key": "iron",
+   "fr": "Fer",
+   "en": "Iron",
+   "unit": "mg"
+  },
+  {
+   "key": "iodine",
+   "fr": "Iode",
+   "en": "Iodine",
+   "unit": "µg"
+  },
+  {
+   "key": "magnesium",
+   "fr": "Magnésium",
+   "en": "Magnesium",
+   "unit": "mg"
+  },
+  {
+   "key": "manganese",
+   "fr": "Manganèse",
+   "en": "Manganese",
+   "unit": "mg"
+  },
+  {
+   "key": "phosphorus",
+   "fr": "Phosphore",
+   "en": "Phosphorus",
+   "unit": "mg"
+  },
+  {
+   "key": "potassium",
+   "fr": "Potassium",
+   "en": "Potassium",
+   "unit": "mg"
+  },
+  {
+   "key": "selenium",
+   "fr": "Sélénium",
+   "en": "Selenium",
+   "unit": "µg"
+  },
+  {
+   "key": "sodium",
+   "fr": "Sodium",
+   "en": "Sodium",
+   "unit": "mg"
+  },
+  {
+   "key": "zinc",
+   "fr": "Zinc",
+   "en": "Zinc",
+   "unit": "mg"
+  },
+  {
+   "key": "vit_a",
+   "fr": "Activité vitaminique A, équivalents rétinol",
+   "en": "Vitamin A activity, retinol equivalent",
+   "unit": "µg"
+  },
+  {
+   "key": "retinol",
+   "fr": "Rétinol",
+   "en": "Retinol",
+   "unit": "µg"
+  },
+  {
+   "key": "beta_carotene",
+   "fr": "Beta-Carotène",
+   "en": "Beta-carotene",
+   "unit": "µg"
+  },
+  {
+   "key": "vit_d",
+   "fr": "Vitamine D",
+   "en": "Vitamin D",
+   "unit": "µg"
+  },
+  {
+   "key": "vit_d2",
+   "fr": "Vitamine D2 (ergocalciférol)",
+   "en": "Vitamin D2 (ergocalciferol)",
+   "unit": "µg"
+  },
+  {
+   "key": "vit_d3",
+   "fr": "Vitamine D3 (cholécalciférol)",
+   "en": "Vitamin D3 (cholecalciferol)",
+   "unit": "µg"
+  },
+  {
+   "key": "alpha_tocopherol",
+   "fr": "Alpha-tocophérol (vitamine E)",
+   "en": "Alpha-tocopherol (vitamine E)",
+   "unit": "mg"
+  },
+  {
+   "key": "vit_e",
+   "fr": "Vitamine E",
+   "en": "Vitamin E",
+   "unit": "mg"
+  },
+  {
+   "key": "vit_k1",
+   "fr": "Vitamine K1",
+   "en": "Vitamin K1",
+   "unit": "µg"
+  },
+  {
+   "key": "vit_k2",
+   "fr": "Vitamine K2",
+   "en": "Vitamin K2",
+   "unit": "µg"
+  },
+  {
+   "key": "vit_c",
+   "fr": "Vitamine C",
+   "en": "Vitamin C",
+   "unit": "mg"
+  },
+  {
+   "key": "vit_b1",
+   "fr": "Vitamine B1 ou Thiamine",
+   "en": "Vitamin B1 or Thiamin",
+   "unit": "mg"
+  },
+  {
+   "key": "vit_b2",
+   "fr": "Vitamine B2 ou Riboflavine",
+   "en": "Vitamin B2 or Riboflavin",
+   "unit": "mg"
+  },
+  {
+   "key": "vit_b3",
+   "fr": "Vitamine B3 ou PP ou Niacine",
+   "en": "Vitamin B3 or Niacin",
+   "unit": "mg"
+  },
+  {
+   "key": "vit_b5",
+   "fr": "Vitamine B5 ou Acide pantothénique",
+   "en": "Vitamin B5 or Pantothenic acid",
+   "unit": "mg"
+  },
+  {
+   "key": "vit_b6",
+   "fr": "Vitamine B6",
+   "en": "Vitamin B6",
+   "unit": "mg"
+  },
+  {
+   "key": "vit_b9_dfe",
+   "fr": "Vitamine B9 ou Folates totaux, équivalents folates alimentaires, DFE",
+   "en": "Vitamin B9 or total folates, dietary folate equivalents, DFE",
+   "unit": "µg"
+  },
+  {
+   "key": "vit_b9",
+   "fr": "Vitamine B9 ou Folates totaux",
+   "en": "Vitamin B9 or total folates",
+   "unit": "µg"
+  },
+  {
+   "key": "folate_intrinsic",
+   "fr": "Folates intrinsèques",
+   "en": "Intrinsic folate",
+   "unit": "µg"
+  },
+  {
+   "key": "folic_acid",
+   "fr": "Acide folique (enrichissement)",
+   "en": "Folic acid (enrichment)",
+   "unit": "µg"
+  },
+  {
+   "key": "vit_b12",
+   "fr": "Vitamine B12",
+   "en": "Vitamin B12",
+   "unit": "µg"
+  }
+ ]
+}

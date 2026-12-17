@@ -109,7 +109,8 @@ def amount(v):
 # ---------------------------------------------------------------------------------------------------------------
 # Components
 
-UNIT = re.compile(r"\(\s*([^()]*?)\s*/\s*100\s*g\s*\)\s*$", re.I)
+# "(kcal/100 g)", or "(kcal 100g)" in the 2025 table, whose titles have line breaks for the slashes ("100mg" once, a typo).
+UNIT = re.compile(r"\(\s*([^()]*?)\s*(?:/|\s)\s*100\s*m?g\s*\)\s*$", re.I)
 
 # (pattern on the label without its unit, key). The first match wins; energy is keyed by its unit below.
 COMPONENTS = [
@@ -151,6 +152,12 @@ COMPONENTS = [
     (r"^zinc", "zinc"),
     (r"^retinol$", "retinol"),
     (r"^(beta[- ]?carotene)", "beta_carotene"),
+    (r"^alpha[- ]?tocopherol", "alpha_tocopherol"),
+    (r"^(vitamine|vitamin) d2\b", "vit_d2"),
+    (r"^(vitamine|vitamin) d3\b", "vit_d3"),
+    (r"^(vitamine|vitamin) b9\b.*\b(dfe|equivalents?)\b", "vit_b9_dfe"),
+    (r"^(folates? intrinseques?|intrinsic folates?)", "folate_intrinsic"),
+    (r"^(acide folique|folic acid)", "folic_acid"),
     (r"^(vitamine|vitamin) a\b|equivalents? retinol|activite vitaminique a", "vit_a"),
     (r"^(vitamine|vitamin) d\b", "vit_d"),
     (r"^(vitamine|vitamin) e\b", "vit_e"),
@@ -208,14 +215,31 @@ def component_key(label, unit):
     return None
 
 
-def component_keys(headers):
-    """[(column, key, label, unit)] for the component columns, and the labels that got a made-up key."""
+def same_title(label):
+    """A component title reduced to its letters and digits, to match a column with its entry in the INFOODS sheet."""
+    return re.sub(r"[^a-z0-9]", "", norm(label))
+
+
+def match_infoods(headers, infoods):
+    """For each component column, in order, its entry in the INFOODS sheet (same title and unit), or None. The sheet
+    does not list the components in the order of the columns."""
+    by_title = {}
+    for x in infoods:
+        lu = split_label(x[2])
+        if lu:
+            by_title.setdefault((same_title(lu[0]), lu[1].lower()), x)
+    return [by_title.get((same_title(lu[0]), lu[1].lower())) for lu in (split_label(h) for h in headers) if lu]
+
+
+def component_keys(headers, labels=None):
+    """[(column, key, label, unit)] for the component columns, and the labels that got a made-up key. `labels` are
+    cleaner titles for the same columns, in column order (None where there is none)."""
+    cols = [(i, split_label(h)) for i, h in enumerate(headers)]
+    cols = [(i, lu) for i, lu in cols if lu]
+    if labels and len(labels) == len(cols):
+        cols = [(i, split_label(x) if x and split_label(x) else lu) for (i, lu), x in zip(cols, labels)]
     out, used, unknown = [], set(), []
-    for i, h in enumerate(headers):
-        lu = split_label(h)
-        if not lu:
-            continue
-        label, unit = lu
+    for i, (label, unit) in cols:
         key = component_key(label, unit)
         if key is None or key in used:
             unknown.append(label)
@@ -263,9 +287,25 @@ fish salmon tuna cod hake whiting sardine mackerel anchovy anchovies herring tro
 pollock shrimp prawn lobster crab mussel oyster scallop clam squid octopus cuttlefish snail frog roe seafood
 shellfish crustacean mollusc eel
 """.split()
-# Names that say the food is a plant-based version: kept even with a meat word ("steak végétal", "saucisse de soja").
-VEGGIE = re.compile(r"\b(vegetal\w*|vegetaux|vegetarien\w*|vegan\w*|vegetalien\w*|soja|tofu|seitan|tempeh|substitut\w*|"
-                    r"vegetarian|plant-based|meat-free|meatless|soy|imitation)\b")
+# Names that say the food is a plant-based version: kept even with a meat word ("steak végétal", "thon végétal").
+VEGGIE = re.compile(r"\b(vegetal\w*|vegetaux|vegetarien\w*|vegan\w*|vegetalien\w*|substitut\w*|alternatives?|"
+                    r"vegetarian|plant-based|meat-free|meatless|imitation|sans viande)\b")
+# Plant proteins: they make a "saucisse de soja" or "steak de tofu" vegetarian, but not "nuggets de poulet (contenant du
+# soja)". So they keep a food only when the meat word is a form (steak, saucisse), not an animal.
+PLANT = re.compile(r"\b(soja|soy|soya|tofu|seitan|tempeh|ble|wheat|lentilles?|lentils?|pois[ -]chiches?|chick[ -]?peas?|feves?|"
+                   r"broad beans?|falafels?|legumineuses?|pulses?)\b")
+ANIMALS = set("""
+boeuf veau porc porcelet agneau mouton chevreau poulet poule poularde coq chapon dinde dindonneau canard caneton oie
+lapin lievre cheval gibier chevreuil sanglier cerf biche faisan perdrix pintade caille pigeon autruche kangourou
+bison volaille jambon jambonneau lardon lard bacon foie abats rognon tripe tripoux gesier magret
+beef veal pork lamb mutton chicken hen turkey duck goose rabbit hare venison horse poultry ham bacon liver offal tripe
+""".split()) | set(FISH_FR) | set(FISH_EN)
+# Names with a meat or fish word that are not meat or fish (checked on names without accents).
+NOT_MEAT = re.compile(r"\bgroseilles? a maquereau|\boyster mushrooms?|\btomates?\b.*\bcoeur de boeuf|\bboulettes? d'avesnes?"
+                      r"|\blait de poule\b|\beggnog\b|\bpains? pour (burger|hot[ -]dog)|\bburger buns?\b|\bbuns?\b.*\bburger"
+                      r"|\bsauce (burger|kebab)\b|\b(burger|kebab) sauce\b|\bfromage pour tartiflette")
+# "(ne convient pas aux véganes ou végétaliens)": vegetarian, not vegan; not a plant-based marker.
+NOT_VEGAN = re.compile(r"\(?\s*(ne )?convient (pas )?aux veganes? ou vegetaliens?\s*\)?")
 # Groups and subgroups left out whole, and the ones kept in the meat-egg-fish group.
 DROP_GROUP = re.compile(r"\b(aliments infantiles|baby foods?|infant)\b")
 MEAT_GROUP = re.compile(r"\b(viandes|meat)\b.*\b(poissons|fish)\b|\b(poissons|fish)\b.*\b(viandes|meat)\b")
@@ -291,23 +331,30 @@ DISH_FR_RE = re.compile(r"\bterrine\b(?!.*\blegume)|\bcaviar\b(?! d'aubergine| d
 
 
 def veg_rule(group, subgroup, subsubgroup, name_fr, name_en=""):
-    """Why a food is left out of a vegetarian bundle (the rule that matched), or None to keep it."""
+    """Why a food is left out of a vegetarian bundle (the rule that matched), or None to keep it. Group names may
+    hold the French and English names together ("œufs | eggs")."""
     g, sg, ssg = norm(group), norm(subgroup), norm(subsubgroup)
     if DROP_GROUP.search(g) or DROP_GROUP.search(sg):
         return "group: baby food"
-    if MEAT_GROUP.search(g) and not (KEEP_SUBGROUP.search(sg) or KEEP_SUBGROUP.search(ssg)):
-        return f"subgroup: {clean(subgroup) or clean(group)}"
-    fr, en = norm(name_fr), norm(name_en)
-    # An egg named after its bird (œuf de caille, de cane) is an egg.
-    if (EGG_SUBGROUP.search(sg) or EGG_SUBGROUP.search(ssg)) and re.match(r"(oeufs?|jaune|blanc)\b", fr):
-        return None
-    if VEGGIE.search(fr) or VEGGIE.search(en):
+    fr, en = NOT_VEGAN.sub(" ", norm(name_fr)), NOT_VEGAN.sub(" ", norm(name_en))
+    if MEAT_GROUP.search(g):
+        # Of the meat, egg and fish group, only the eggs and the plant-based alternatives (a subgroup, or a
+        # sub-subgroup such as "alternatives végétales aux charcuteries").
+        plant = KEEP_SUBGROUP.search(ssg) or (KEEP_SUBGROUP.search(sg) and not re.search(r"\b(charcut|viande|poisson|meat|fish)", sg))
+        if not (EGG_SUBGROUP.search(sg) or plant):
+            return f"subgroup: {clean(subsubgroup) or clean(subgroup) or clean(group)}"
+        # An egg named after its bird (œuf de caille, de cane) is an egg.
+        if EGG_SUBGROUP.search(sg) and re.match(r"(oeufs?|jaune|blanc)\b", fr):
+            return None
+    if VEGGIE.search(fr) or VEGGIE.search(en) or NOT_MEAT.search(fr) or NOT_MEAT.search(en):
         return None
     if PATE_RE.search(str(name_fr or "").lower()):
         return "meat: pâté"
+    plant = PLANT.search(fr) or PLANT.search(en)
     for kind, rx, name in (("meat", MEAT_FR_RE, fr), ("fish", FISH_FR_RE, fr), ("meat", MEAT_EN_RE, en), ("fish", FISH_EN_RE, en)):
-        m = rx.search(name)
-        if m:
+        for m in rx.finditer(name):
+            if plant and m.group(1).replace(" ", "-") not in ANIMALS and m.group(1) not in ANIMALS:
+                continue
             return f"{kind}: {m.group(1)}"
     m = DISH_RE.search(fr) or DISH_RE.search(en) or DISH_FR_RE.search(fr)
     if m:
@@ -383,6 +430,38 @@ def read_table(path):
     raise ValueError(f"{path.name}: no sheet with an alim_code column")
 
 
+def read_infoods(path):
+    """The 2025 table's component sheet: [(INFOODS tag, Ciqual const code, English title)], or [] without one."""
+    from openpyxl import load_workbook
+
+    wb = load_workbook(path, read_only=True, data_only=True)
+    try:
+        for ws in wb.worksheets:
+            rows = ws.iter_rows(values_only=True)
+            head = [norm(c) for c in next(rows, ())]
+            if "origcpcd" in head and any(h.startswith("const_nom") for h in head):
+                ic, it = head.index("origcpcd"), next(i for i, h in enumerate(head) if h.startswith("const_nom"))
+                tag = head.index("infdstag") if "infdstag" in head else None
+                return [(r[tag] if tag is not None else "", int(num(r[ic])), clean(r[it])) for r in rows if r and r[ic] is not None]
+    finally:
+        wb.close()
+    return []
+
+
+def read_xml(path):
+    """The records of a Ciqual XML file (alim, alim_grp, const): [{lowercased tag: trimmed text}]."""
+    import xml.etree.ElementTree as ET
+
+    root = ET.parse(path).getroot()
+    return [{c.tag.lower(): clean(c.text) for c in rec} for rec in root]
+
+
+def xml_file(raw, stem):
+    """data/raw/<stem>_<date>.xml, the newest, or None."""
+    found = sorted(p for p in raw.glob(f"{stem}_*.xml") if re.fullmatch(rf"{stem}_[\d_]+\.xml", p.name))
+    return found[-1] if found else None
+
+
 def group_code(v, width):
     """Ciqual group codes as fixed-width strings ("01", "0101", "010101"); "" for none."""
     if v is None or str(v).strip() in ("", "-"):
@@ -411,8 +490,8 @@ def find_tables(raw):
             fr = p
         elif hs & {"alim_nom_eng", "alim_nom_en"} and en is None:
             en = p
-    if fr is None:
-        raise SystemExit(f"no Ciqual French table (an xlsx with alim_code and alim_nom_fr) in {raw}")
+    if fr is None and en is None:
+        raise SystemExit(f"no Ciqual table (an xlsx with alim_code and alim_nom_fr or alim_nom_eng) in {raw}")
     return fr, en
 
 
@@ -435,38 +514,70 @@ def read_header(path):
 
 
 def build(raw, out, overrides_path=None, log=print):
+    """Reads the tables in `raw` and writes the bundle to `out`. The values come from the French table, or else the
+    English one (all Recherche Data Gouv has, or Zenodo has, in 2025). French and English names come from the
+    tables, or from Ciqual's XML files (alim, alim_grp, const) when a table is missing."""
     fr_path, en_path = find_tables(raw)
-    version = version_of(fr_path)
-    headers, rows = read_table(fr_path)
-    comps, unknown = component_keys(headers)
-    en_rows = {}
-    en_comp_labels = {}
-    if en_path:
-        en_headers, er = read_table(en_path)
-        en_rows = {r["code"]: r for r in er}
-        for (_, key, _, _), lu in zip(comps, [split_label(h) for h in en_headers if split_label(h)]):
-            en_comp_labels[key] = lu[0]
+    main_path = fr_path or en_path
+    version = version_of(main_path)
+    headers, rows = read_table(main_path)
+    infoods = match_infoods(headers, read_infoods(main_path))
+    comps, unknown = component_keys(headers, [x[2] if x else None for x in infoods])
+    other = {}
+    if fr_path and en_path:
+        other = {r["code"]: r for r in read_table(en_path)[1]}
+    # Names from the XML files, when there.
+    alim = {int(num(a["alim_code"])): a for a in read_xml(p)} if (p := xml_file(raw, "alim")) else {}
+    grp_names = {}
+    if p := xml_file(raw, "alim_grp"):
+        for g in read_xml(p):
+            for lvl in ("grp", "ssgrp", "ssssgrp"):
+                code = g.get(f"alim_{lvl}_code", "")
+                if code:
+                    grp_names[(lvl, code)] = (g.get(f"alim_{lvl}_nom_fr", ""), g.get(f"alim_{lvl}_nom_eng", ""))
+    const_fr = {int(num(c["const_code"])): c.get("const_nom_fr", "") for c in read_xml(p)} if (p := xml_file(raw, "const")) else {}
+    # Component titles: French from the const file through the INFOODS codes, English from the English table.
+    comp_fr, comp_en = {}, {}
+    for (_, key, label, _), info in zip(comps, infoods):
+        lab_fr = const_fr.get(info[1], "") if info else ""
+        comp_fr[key] = (split_label(lab_fr) or (lab_fr, ""))[0] if lab_fr else (label if fr_path else "")
+        comp_en[key] = label if not fr_path else ""
+    if fr_path and en_path:
+        en_heads, _ = read_table(en_path)
+        for (_, key, _, _), lu in zip(comps, [split_label(h) for h in en_heads if split_label(h)]):
+            comp_en[key] = lu[0]
     overrides = read_overrides(overrides_path or out / "ciqual-veg-overrides.tsv")
+
+    def names_of(r):
+        """(French name, English name, {level: (French group name, English group name)}) of a row."""
+        a, o = alim.get(r["code"], {}), other.get(r["code"], {})
+        fr = clean(r.get("name_fr") or a.get("alim_nom_fr"))
+        en = clean(r.get("name_en") or o.get("name_en") or a.get("alim_nom_eng"))
+        groups = {}
+        for lvl, width in (("grp", 2), ("ssgrp", 4), ("ssssgrp", 6)):
+            code = group_code(r.get(lvl), width)
+            x_fr, x_en = grp_names.get((lvl, code), ("", "")) if code else ("", "")
+            g_fr = clean(r.get(f"{lvl}_fr") or x_fr)
+            g_en = clean(r.get(f"{lvl}_en") or o.get(f"{lvl}_en") or x_en)
+            groups[lvl] = ("" if g_fr == "-" else g_fr, "" if g_en == "-" else g_en)
+        return fr, en, groups
 
     kept, excluded = [], []
     for r in rows:
-        e = en_rows.get(r["code"], {})
-        name_fr, name_en = clean(r.get("name_fr")), clean(e.get("name_en") or r.get("name_en"))
-        rule = veg_rule(r.get("grp_fr"), r.get("ssgrp_fr"), r.get("ssssgrp_fr"), name_fr, name_en)
+        name_fr, name_en, gnames = names_of(r)
+        both = {lvl: " | ".join(x for x in gnames[lvl] if x) for lvl in gnames}
+        rule = veg_rule(both["grp"], both["ssgrp"], both["ssssgrp"], name_fr, name_en)
         if r["code"] in overrides:
             keep, note = overrides[r["code"]]
             rule = None if keep else f"override: {note or 'drop'}"
         food = {
             "code": r["code"],
-            "fr": name_fr,
+            "fr": name_fr or name_en,
             "en": name_en,
             "grp": group_code(r.get("grp"), 2),
             "ssgrp": group_code(r.get("ssgrp"), 4),
             "ssssgrp": group_code(r.get("ssssgrp"), 6),
-            "names": {
-                lvl: (clean(r.get(f"{lvl}_fr")), clean(e.get(f"{lvl}_en") or r.get(f"{lvl}_en")))
-                for lvl in ("grp", "ssgrp", "ssssgrp")
-            },
+            "names": gnames,
         }
         if rule:
             excluded.append((food, rule))
@@ -477,7 +588,7 @@ def build(raw, out, overrides_path=None, log=print):
             try:
                 vals[key] = parse_value(cell)
             except ValueError as err:
-                raise SystemExit(f"{fr_path.name}, food {r['code']}, {label}: {err}")
+                raise SystemExit(f"{main_path.name}, food {r['code']}, {label}: {err}")
         if vals.get("protein") is None and "protein_625" in vals:
             vals["protein"] = vals["protein_625"]
         food["vals"] = vals
@@ -505,7 +616,7 @@ def build(raw, out, overrides_path=None, log=print):
 
     components = dict(meta)
     components["components"] = [
-        {"key": k, "fr": label, "en": en_comp_labels.get(k, ""), "unit": unit} for _, k, label, unit in comps
+        {"key": k, "fr": comp_fr.get(k, ""), "en": comp_en.get(k, ""), "unit": unit} for _, k, _, unit in comps
     ]
     write_json(out / "ciqual-components.json", components, indent=1)
 
@@ -516,13 +627,15 @@ def build(raw, out, overrides_path=None, log=print):
     with open(out / "ciqual-excluded.tsv", "w", encoding="utf-8", newline="\n") as fh:
         fh.write("code\tname\tgroup\tsubgroup\trule\n")
         for f, rule in sorted(excluded, key=lambda x: (x[1], x[0]["code"])):
-            fh.write(f"{f['code']}\t{f['fr']}\t{f['names']['grp'][0]}\t{f['names']['ssgrp'][0]}\t{rule}\n")
+            g, sg = (f["names"][lvl][0] or f["names"][lvl][1] for lvl in ("grp", "ssgrp"))
+            fh.write(f"{f['code']}\t{f['fr']}\t{g}\t{sg}\t{rule}\n")
 
     rules = {}
     for _, rule in excluded:
         k = rule.split(":", 1)[0]
         rules[k] = rules.get(k, 0) + 1
-    log(f"Ciqual {version}: {len(rows)} foods read from {fr_path.name}" + (f" and {en_path.name}" if en_path else ""))
+    log(f"Ciqual {version}: {len(rows)} foods read from {main_path.name}" + (f" and {en_path.name}" if fr_path and en_path else "")
+        + (f", names from {len(alim)} XML records" if alim else ""))
     log(f"  kept {len(kept)}, left out {len(excluded)} ({', '.join(f'{k} {n}' for k, n in sorted(rules.items()))})")
     log(f"  {len(keys)} components" + (f"; without a known key: {unknown}" if unknown else ""))
     return {"read": len(rows), "kept": len(kept), "excluded": len(excluded), "components": len(keys), "unknown": unknown}
@@ -538,9 +651,9 @@ def group_tree(foods):
             if not code:
                 break
             fr, en = f["names"][lvl]
-            if fr in ("", "-"):
+            if not (fr or en):
                 break
-            g = node.setdefault(code, {"code": code, "fr": fr, "en": en if en not in ("-",) else "", "n": 0, "sub": {}})
+            g = node.setdefault(code, {"code": code, "fr": fr or en, "en": en, "n": 0, "sub": {}})
             g["n"] += 1
             node = g["sub"]
 

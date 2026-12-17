@@ -101,7 +101,10 @@ fn day_view(st: &State) -> String {
     // Totals.
     let burnt_main = sum.burnt_now.unwrap_or(sum.burnt);
     let bal = sum.balance();
-    w!(o, r#"<div class="stats"><div class="st"><span>Eaten</span><b>{}</b></div>"#, kc(sum.eaten.kcal));
+    // Today counts only the food logged up to now, like the burn; what is logged for later shows under it.
+    let eaten_label = if sum.burnt_now.is_some() { "Eaten so far" } else { "Eaten" };
+    let planned = if sum.planned.kcal > 0.0 { format!("<i>+{} planned</i>", kc(sum.planned.kcal)) } else { String::new() };
+    w!(o, r#"<div class="stats"><div class="st"><span>{eaten_label}</span><b>{}</b>{planned}</div>"#, kc(sum.eaten.kcal));
     // The whole day's burn, to bedtime, is where the chart's burnt line ends.
     let burnt_label = if sum.burnt_now.is_some() { "Burnt so far" } else { "Burnt" };
     w!(o, r#"<div class="st"><span>{burnt_label}</span><b>{}</b></div>"#, kc(burnt_main));
@@ -139,9 +142,11 @@ fn day_view(st: &State) -> String {
         o.push_str(r#"<p class="empty">Nothing logged.</p>"#);
     }
     for e in entries {
+        // Logged for later today: not counted yet.
+        let plan = if sum.burnt_now.is_some() && e.at > st.now { r#" plan" title="Planned: counted from its time""# } else { "" };
         w!(
             o,
-            r#"<button type="button" class="lr" data-a="entry" data-id="{}"><span class="t">{}</span><span class="n">{}{}{}</span><span class="q">{}</span><span class="k">{}</span><span class="m">{}·{}</span></button>"#,
+            r#"<button type="button" class="lr{plan}" data-a="entry" data-id="{}"><span class="t">{}</span><span class="n">{}{}{}</span><span class="q">{}</span><span class="k">{}</span><span class="m">{}·{}</span></button>"#,
             esc(&e.id),
             time::fmt_hm(e.at),
             food_icon(d.food(&e.food_id)),

@@ -87,7 +87,12 @@ pub fn sports_in(data: &Data, day: i64) -> Vec<&SportEntry> {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DaySummary {
+    /// What was eaten: for today, only the food logged up to now (see `planned`); the whole day otherwise.
     pub eaten: Nutr,
+    /// For today, the food logged after now (a meal entered before eating it): not counted in `eaten` or the
+    /// balance until its time comes.
+    pub planned: Nutr,
+    /// Every food entry of the day, planned ones included.
     pub entries: usize,
     /// Burnt over the whole day (projected for today and future days).
     pub burnt: f64,
@@ -110,8 +115,13 @@ impl DaySummary {
 pub fn summarize(data: &Data, day: i64, now: Min) -> DaySummary {
     let s = &data.settings;
     let mut sum = DaySummary::default();
+    let today = time::day_of(now) == day;
     for e in data.food_entries(day) {
-        sum.eaten += e.n;
+        if today && e.at > now {
+            sum.planned += e.n;
+        } else {
+            sum.eaten += e.n;
+        }
         sum.entries += 1;
     }
     for e in data.sport_entries(day) {
@@ -120,7 +130,7 @@ pub fn summarize(data: &Data, day: i64, now: Min) -> DaySummary {
     }
     let sports = sports_in(data, day);
     sum.burnt = burnt_until(s, day, &sports, burn_window(s, day).1);
-    if time::day_of(now) == day {
+    if today {
         sum.burnt_now = Some(burnt_until(s, day, &sports, now));
     }
     sum
@@ -240,8 +250,17 @@ mod tests {
         let now = parse_dt("2026-12-01T16:00:00").unwrap();
         let sum = summarize(&data, day, now);
         assert_eq!(sum.entries, 3);
-        assert!(approx(sum.eaten.kcal, 1200.0));
+        // Today at 16:00: the 02:00 snack the next night is still ahead, so it is planned, not eaten.
+        assert!(approx(sum.eaten.kcal, 1100.0));
+        assert!(approx(sum.planned.kcal, 100.0));
         assert!(sum.burnt_now.unwrap() < sum.burnt);
+        assert!(approx(sum.balance(), 1100.0 - sum.burnt_now.unwrap()));
+        // Once the day is over, everything counts.
+        let later = summarize(&data, day, parse_dt("2026-12-02T10:00:00").unwrap());
+        assert!(approx(later.eaten.kcal, 1200.0) && later.planned.kcal == 0.0 && later.burnt_now.is_none());
+        // Food logged exactly now counts.
+        let at_snack = summarize(&data, day, parse_dt("2026-12-02T02:00:00").unwrap());
+        assert!(approx(at_snack.eaten.kcal, 1200.0));
         let entries: Vec<&FoodEntry> = data.food_entries(day).collect();
         let (from, to) = awake_window(&data.settings, day);
         let pts = eaten_series(from, to - from, &entries, 720);

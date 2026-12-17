@@ -131,6 +131,8 @@ struct Series {
     len: i64,
     burnt: Vec<(i64, f64)>,
     eaten: Vec<(i64, f64)>,
+    /// Today, with food logged for later: the eaten curve from now on with it, drawn dashed like the burn to come.
+    planned: Vec<(i64, f64)>,
     now_x: Option<i64>,
     future: bool,
     ymax: f64,
@@ -144,10 +146,22 @@ fn series(data: &Data, day: i64, now: Min) -> Series {
     let sports = energy::sports_in(data, day);
     let burnt = energy::burnt_series(&data.settings, day, &sports, now_x.map(|x| from + x));
     let entries: Vec<&FoodEntry> = data.food_entries(day).collect();
-    let eaten = smooth(&energy::eaten_series(from, len, &entries, now_x.unwrap_or(len)), len);
-    let top = burnt.last().map(|p| p.1).unwrap_or(0.0).max(eaten.last().map(|p| p.1).unwrap_or(0.0));
+    let end = now_x.unwrap_or(len);
+    // Today: solid up to what is eaten so far; food logged for later only in the dashed part.
+    let so_far: Vec<&FoodEntry> = entries.iter().copied().filter(|e| now_x.is_none() || e.at <= now).collect();
+    let eaten = smooth(&energy::eaten_series(from, len, &so_far, end), len);
+    let planned = match now_x {
+        Some(n) if so_far.len() < entries.len() => {
+            let steps = energy::eaten_series(from, len, &entries, end);
+            let at_now = eaten_y(&rises(&steps), len, n);
+            std::iter::once((n, at_now)).chain(smooth(&steps, len).into_iter().filter(|p| p.0 > n)).collect()
+        }
+        _ => Vec::new(),
+    };
+    let last = |p: &Pts| p.last().map(|p| p.1).unwrap_or(0.0);
+    let top = last(&burnt).max(last(&eaten)).max(last(&planned));
     let (ymax, step) = scale(top);
-    Series { from, len, burnt, eaten, now_x, future: day > today_day, ymax, step }
+    Series { from, len, burnt, eaten, planned, now_x, future: day > today_day, ymax, step }
 }
 
 /// The values under a given minute since wake-up, as the curves are drawn: (burnt, eaten).
@@ -231,9 +245,14 @@ pub fn day_chart(data: &Data, day: i64, now: Min) -> String {
     if done.len() > 1 {
         let _ = write!(o, r#"<path class="burnt" d="{}"/>"#, path(&done, len, s.ymax));
     }
+    if s.planned.len() > 1 {
+        let _ = write!(o, r#"<path class="eaten proj" d="{}"/>"#, path(&s.planned, len, s.ymax));
+    }
     let _ = write!(o, r#"<path class="eaten" d="{}"/>"#, path(&s.eaten, len, s.ymax));
-    // End labels, pushed apart when they would overlap.
-    let (bk, ek) = (s.burnt.last().map(|p| p.1).unwrap_or(0.0), s.eaten.last().map(|p| p.1).unwrap_or(0.0));
+    // End labels, pushed apart when they would overlap. The eaten one is at the end of its curve, planned food
+    // included, as the burnt one is at bedtime.
+    let eaten_end = if s.planned.len() > 1 { &s.planned } else { &s.eaten };
+    let (bk, ek) = (s.burnt.last().map(|p| p.1).unwrap_or(0.0), eaten_end.last().map(|p| p.1).unwrap_or(0.0));
     let (mut yb, mut ye) = (py(bk, s.ymax), py(ek, s.ymax));
     if (yb - ye).abs() < 10.0 {
         let mid = (yb + ye) / 2.0;
@@ -246,7 +265,7 @@ pub fn day_chart(data: &Data, day: i64, now: Min) -> String {
             yb = hi;
         }
     }
-    let ex = s.eaten.last().map(|p| p.0).unwrap_or(0);
+    let ex = eaten_end.last().map(|p| p.0).unwrap_or(0);
     let _ = write!(
         o,
         r#"<text class="lbl" x="{:.1}" y="{:.1}">{}</text><text class="lbl" x="{:.1}" y="{:.1}">{}</text>"#,
@@ -306,6 +325,36 @@ mod tests {
         // Today at +250 min: the curve runs on to +270, where the food is all drawn.
         let pts = smooth(&[(0, 0.0), (240, 0.0), (240, 700.0), (250, 700.0)], 960);
         assert_eq!(pts.last(), Some(&(270, 700.0)));
+    }
+
+    #[test]
+    fn planned_food_drawn_dashed() {
+        let mut data = Data::default();
+        let day = time::parse_date("2026-12-01").unwrap();
+        for (at, kcal) in [("2026-12-01T12:00:00", 600.0), ("2026-12-01T19:00:00", 800.0)] {
+            data.food_log.push(FoodEntry {
+                id: at.into(),
+                at: time::parse_dt(at).unwrap(),
+                food_id: String::new(),
+                food: "x".into(),
+                qty: 1.0,
+                unit: "pc".into(),
+                size: Default::default(),
+                n: crate::model::Nutr { kcal, ..Default::default() },
+            });
+        }
+        // At 15:00 dinner is still ahead: the solid curve stays at lunch, the dashed one goes on to 1400 from now.
+        let s = series(&data, day, time::parse_dt("2026-12-01T15:00:00").unwrap());
+        let n = s.now_x.unwrap();
+        assert_eq!(s.eaten.last().map(|p| p.1), Some(600.0));
+        assert!(s.eaten.iter().all(|p| p.1 <= 600.0));
+        assert_eq!(s.planned.first(), Some(&(n, 600.0)));
+        assert_eq!(s.planned.last().map(|p| p.1), Some(1400.0));
+        let svg = day_chart(&data, day, time::parse_dt("2026-12-01T15:00:00").unwrap());
+        assert!(svg.contains(r#"class="eaten proj""#) && svg.contains(">1400<"), "dashed, labelled with the day's total");
+        // After dinner time, or on another day, nothing is planned.
+        assert!(series(&data, day, time::parse_dt("2026-12-01T20:00:00").unwrap()).planned.is_empty());
+        assert!(series(&data, day, time::parse_dt("2026-12-03T10:00:00").unwrap()).planned.is_empty());
     }
 
     fn approx(a: f64, b: f64) -> bool {

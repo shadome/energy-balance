@@ -159,6 +159,30 @@ function seed() {
   await save();
   await closed();
 
+  // 3a. Food logged for later today is planned: Eaten so far and the balance leave it out until its time, the
+  // row is dimmed, the chart draws it dashed. Undo takes it back.
+  const eatenNow = await text('.stats .st b');
+  const balNow = await text('.stats .st:nth-child(3) b');
+  assert.strictEqual(await text('.stats .st span'), 'Eaten so far');
+  await page.click('[data-a=add-food]');
+  await page.click('#plist [data-a=pick][data-id=skyr]');
+  for (let i = 0; i < 4; i++) await page.click('#dlg [data-a=tp-step][data-v="1"]');
+  assert.strictEqual(await page.inputValue('#f-time'), '16:30');
+  await save();
+  await closed();
+  await synced();
+  assert.strictEqual(await text('.stats .st b'), eatenNow, 'planned food is not eaten yet');
+  assert.strictEqual(await text('.stats .st:nth-child(3) b'), balNow, 'nor in the balance');
+  assert.ok((await text('.stats .st i')).includes('planned'), 'its kcal shown as planned');
+  assert.strictEqual(await page.locator('.pf .lr.plan').count(), 1, 'one planned row');
+  assert.strictEqual(await page.locator('#chart .eaten.proj').count(), 1, 'drawn dashed');
+  await shot('03a-planned');
+  await page.click('.toast [data-a=undo]');
+  await synced();
+  assert.strictEqual(await page.locator('.stats .st i').count(), 0);
+  assert.strictEqual(await page.locator('.pf .lr.plan').count(), 0);
+  assert.strictEqual(await page.locator('#chart .eaten.proj').count(), 0);
+
   // 3b. Browsing a tag; a food with a unit weight is counted in units, with − and +, or in grams.
   await page.click('[data-a=add-food]');
   await page.click('#ptags [data-v=bread]');

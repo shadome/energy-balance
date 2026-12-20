@@ -21,7 +21,7 @@ The columns each tab can have (the order in the sheet differs: always go by the 
 | `activities` | `id, name, kcal_per_hour, met, default_min, pinned, icon` |
 | `settings` | `key, value` (`maintenance_kcal`, `weight_kg`, `height_cm`, `age`, `sex`, `daily_activity`, `sleep_from`, `sleep_to`, `sleep_ratio`) |
 
-- **The dictionary (`foods`) is the source of truth.** A food's values come from its label, its package photo or its barcode (Open Food Facts) when it has one. They are never replaced by values from a database. Keep the product's own name, with the brand in parentheses (`Super Griller 2.0, vegan seitan sausages, organic (Wheaty)`).
+- **The dictionary (`foods`) is the source of truth.** A food's values come from its label, its package photo or its barcode (Open Food Facts) when it has one. They are never replaced by values from a database. Keep the product's own name, with the brand in parentheses (`Rice cakes, wholegrain (Bjorg)`).
 - The app's main views follow **kcal, protein and fibre**. `foods` also holds `carbs`, `fat` and the **micronutrient estimates** of section 5d. They use the same basis as `kcal`: per 100 g for a `g` food, per unit for a `unit` food. An empty cell means unknown, never 0.
 - `food_log` keeps only the kcal, protein and fibre totals (and `carbs`, `fat` on old rows). The micronutrients of an entry come from its food (`food_id`) × the amount eaten. Never add micronutrient columns to `food_log`.
 - The header of a fresh READ is the list of columns that exist. A column the user adds later (for example `vit_b12_ug`) is filled like the others.
@@ -77,13 +77,13 @@ Example: log two croissants at 13:00, when the `food_log` header is `id, datetim
   {"userEnteredValue": {"stringValue": "<new uuid4>"}},
   {"userEnteredValue": {"stringValue": "2026-12-03T13:00:00"}},
   {"userEnteredValue": {"stringValue": "<the croissant's id>"}},
-  {"userEnteredValue": {"stringValue": "Croissant / pain au chocolat"}},
+  {"userEnteredValue": {"stringValue": "Croissant"}},
   {"userEnteredValue": {"numberValue": 2}},
   {"userEnteredValue": {"stringValue": "unit"}},
-  {"userEnteredValue": {"numberValue": 463.7}},
-  {"userEnteredValue": {"numberValue": 8.5}},
+  {"userEnteredValue": {"numberValue": 487.2}},
+  {"userEnteredValue": {"numberValue": 9.8}},
   {}, {},
-  {"userEnteredValue": {"numberValue": 3}}
+  {"userEnteredValue": {"numberValue": 2.8}}
 ]}]}}]}
 ```
 After the call, READ the rows you touched and check them. The app shows the change after its next sync.
@@ -126,13 +126,13 @@ The app's *Add food* window shows ★ Favourites, then one button per tag found 
 
 ## 5d. Micronutrient estimates
 Labels rarely print vitamins and minerals, so every food gets **estimates** of them, based on the closest food of the French Ciqual 2025 table. Ciqual is only a reference here: it never replaces a value the food already has.
-- **When:** every time you create a food (sections 5 and 5b), in the same `put`, without a separate question. The confirmation names the basis in one line, e.g. `Micronutrients estimated from Ciqual 25232, Plant-based sausage with wheat or seitan`. The user can refuse it. Also on request (section 5e).
+- **When:** every time you create a food (sections 5 and 5b), in the same `put`, without a separate question. The confirmation names the basis in one line, e.g. `Micronutrients estimated from Ciqual 7001, Bread, French bread, baguette`. The user can refuse it. Also on request (section 5e).
 - **Columns:** `sugars_g, sat_fat_g, salt_g, calcium_mg, iron_mg, magnesium_mg, potassium_mg, zinc_mg, iodine_ug, selenium_ug, vit_a_ug, vit_d_ug`, plus any other estimate column the header has (the unit is in its name). Fill them per 100 g (per unit for a `unit` food: Ciqual's value × the unit's weight / 100).
 - **What wins:** anything printed on the label (sugars, saturated fat, salt, carbs, fat, a vitamin or mineral line) is copied from the label. Ciqual fills only the rest. For a food without a label, Ciqual also gives kcal, protein, carbs, fat and fibre, and you say they are estimates.
 - **Choosing the basis:** the Ciqual food of the same kind and the same state (raw or cooked, dried, prepacked or from a bakery). For a dish, use a weighted mix of its ingredients, or an average of 2–3 close foods.
 - **Recording it:** `ciqual_code` is the code, or several codes separated by `, ` (for a mix). `ciqual_name` is the Ciqual name, starting with:
   - `Approximate: ` when the match is loose (a regional pastry estimated from *Brioche (average)*);
-  - `Recipe: ` for a weighted mix (`Recipe: green lentils, boiled (200 g) + soy sauce (10 g)`);
+  - `Recipe: ` for a weighted mix (`Recipe: pasta, cooked (150 g) + tomato sauce (80 g)`);
   - `Average of: ` for an average of close foods.
 - **Ciqual's special values:** a missing value (`-`, empty or `null`) leaves the cell empty, meaning unknown. `traces` (`t`) is 0. `< x` is x ÷ 2.
 - **Where to find Ciqual:** the app's repository publishes a vegetarian extract of Ciqual 2025 (Anses, Licence Ouverte / Etalab 2.0):

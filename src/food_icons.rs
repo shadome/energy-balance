@@ -1,4 +1,4 @@
-//! Glyphs for foods, from their tags: a tag gets the glyph its words suggest ("pastries" → croissant, "picard" →
+//! Glyphs for foods, from their tags: a tag gets the glyph its words suggest ("pastries" → croissant, "frozen" →
 //! snowflake), and a food shows the glyph of its first tag that has one, else the plain food glyph (fork and knife).
 //! Generated from Lucide (lucide-static 1.88.0), except bread from Tabler Icons (3.55.0), like `sport_icons`.
 //!
@@ -55,10 +55,10 @@ pub struct FoodIcon {
 
 /// In matching order: the first kind a tag names wins.
 pub const ICONS: &[FoodIcon] = &[
-    FoodIcon { key: "frozen", label: "Frozen", svg: r#"<path d="m10 20-1.25-2.5L6 18"/><path d="M10 4 8.75 6.5 6 6"/><path d="m14 20 1.25-2.5L18 18"/><path d="m14 4 1.25 2.5L18 6"/><path d="m17 21-3-6h-4"/><path d="m17 3-3 6 1.5 3"/><path d="M2 12h6.5L10 9"/><path d="m20 10-1.5 2 1.5 2"/><path d="M22 12h-6.5L14 15"/><path d="m4 10 1.5 2L4 14"/><path d="m7 21 3-6-1.5-3"/><path d="m7 3 3 6h4"/>"#, words: &["frozen", "surgel", "congel", "picard", "freezer"] },
+    FoodIcon { key: "frozen", label: "Frozen", svg: r#"<path d="m10 20-1.25-2.5L6 18"/><path d="M10 4 8.75 6.5 6 6"/><path d="m14 20 1.25-2.5L18 18"/><path d="m14 4 1.25 2.5L18 6"/><path d="m17 21-3-6h-4"/><path d="m17 3-3 6 1.5 3"/><path d="M2 12h6.5L10 9"/><path d="m20 10-1.5 2 1.5 2"/><path d="M22 12h-6.5L14 15"/><path d="m4 10 1.5 2L4 14"/><path d="m7 21 3-6-1.5-3"/><path d="m7 3 3 6h4"/>"#, words: &["frozen", "surgel", "congel", "freezer"] },
     FoodIcon { key: "pastry", label: "Pastries", svg: r#"<path d="M10.2 18H4.774a1.5 1.5 0 0 1-1.352-.97 11 11 0 0 1 .132-6.487"/><path d="M18 10.2V4.774a1.5 1.5 0 0 0-.97-1.352 11 11 0 0 0-6.486.132"/><path d="M18 5a4 3 0 0 1 4 3 2 2 0 0 1-2 2 10 10 0 0 0-5.139 1.42"/><path d="M5 18a3 4 0 0 0 3 4 2 2 0 0 0 2-2 10 10 0 0 1 1.42-5.14"/><path d="M8.709 2.554a10 10 0 0 0-6.155 6.155 1.5 1.5 0 0 0 .676 1.626l9.807 5.42a2 2 0 0 0 2.718-2.718l-5.42-9.807a1.5 1.5 0 0 0-1.626-.676"/>"#, words: &["pastr", "pâtiss", "patiss", "viennois", "croissant", "brioche"] },
     FoodIcon { key: "cake", label: "Cakes, desserts", svg: r#"<path d="M16 13H3"/><path d="M16 17H3"/><path d="m7.2 7.9-3.388 2.5A2 2 0 0 0 3 12.01V20a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1v-8.654c0-2-2.44-6.026-6.44-8.026a1 1 0 0 0-1.082.057L10.4 5.6"/><circle cx="9" cy="7" r="2"/>"#, words: &["cake", "gâteau", "gateau", "dessert", "tart", "entremet"] },
-    FoodIcon { key: "cookie", label: "Biscuits, cookies", svg: r#"<path d="M11 17h.01"/><path d="M11.496 2c.324-.016.558.292.529.615a4 4 0 0 0 4.235 4.368.713.713 0 0 1 .758.757 4 4 0 0 0 4.366 4.237c.323-.03.63.204.614.527a10 10 0 0 1-2.915 6.566A1 1 0 1 1 4.93 4.918 10 10 0 0 1 11.496 2"/><path d="M12 12h.01"/><path d="M16 16h.01"/><path d="M16 3h.01"/><path d="M21 4h.01"/><path d="M21 8h.01"/><path d="M7 14h.01"/><path d="M9 8h.01"/>"#, words: &["biscuit", "cookie", "sablé", "bredele"] },
+    FoodIcon { key: "cookie", label: "Biscuits, cookies", svg: r#"<path d="M11 17h.01"/><path d="M11.496 2c.324-.016.558.292.529.615a4 4 0 0 0 4.235 4.368.713.713 0 0 1 .758.757 4 4 0 0 0 4.366 4.237c.323-.03.63.204.614.527a10 10 0 0 1-2.915 6.566A1 1 0 1 1 4.93 4.918 10 10 0 0 1 11.496 2"/><path d="M12 12h.01"/><path d="M16 16h.01"/><path d="M16 3h.01"/><path d="M21 4h.01"/><path d="M21 8h.01"/><path d="M7 14h.01"/><path d="M9 8h.01"/>"#, words: &["biscuit", "cookie", "sablé"] },
     FoodIcon { key: "bread", label: "Bread", svg: r#"<path d="M18 4a3 3 0 0 1 2 5.235v8.765a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-8.764a3 3 0 0 1 1.824 -5.231h12.176v-.005"/>"#, words: &["bread", "pain", "baguette", "toast"] },
     FoodIcon { key: "breakfast", label: "Breakfast", svg: r#"<circle cx="11.5" cy="12.5" r="3.5"/><path d="M3 8c0-3.5 2.5-6 6.5-6 5 0 4.83 3 7.5 5s5 2 5 6c0 4.5-2.5 6.5-7 6.5-2.5 0-2.5 2.5-6 2.5s-7-2-7-5.5c0-3 1.5-3 1.5-5C3.5 10 3 9 3 8"/>"#, words: &["breakfast", "petit déj", "petit dej", "brunch"] },
     FoodIcon { key: "protein", label: "Proteins, pulses", svg: r#"<path d="M10.165 6.598C9.954 7.478 9.64 8.36 9 9s-1.521.954-2.402 1.165A6 6 0 0 0 8 22c7.732 0 14-6.268 14-14a6 6 0 0 0-11.835-1.402"/><path d="M5.341 10.62a4 4 0 1 0 5.279-5.28"/>"#, words: &["protein", "protéin", "pulse", "lentil", "lentille", "légumineuse", "legumineuse", "bean", "haricot", "chickpea", "pois chiche", "tofu", "seitan", "soja", "soy"] },
@@ -127,7 +127,7 @@ mod tests {
 
     #[test]
     fn tags_get_the_glyph_their_words_call_for() {
-        let tags = ["pastries", "cakes & desserts", "biscuits & cookies", "bread & condiments", "proteins", "meals", "snacks", "fruits & veg", "picard"];
+        let tags = ["pastries", "cakes & desserts", "biscuits & cookies", "bread & condiments", "proteins", "meals", "snacks", "fruits & veg", "surgelés"];
         assert_eq!(tags.map(key), ["pastry", "cake", "cookie", "bread", "protein", "meal", "snack", "veg", "frozen"]);
         let more = ["Petit-déjeuner", "breakfast", "home cooked", "fruits", "Légumes", "Fromage de chèvre", "goat cheese", "laitue", "Produits laitiers", "vinaigrette", "Vin", "Thé", "steaks végétaux", "vegan"];
         assert_eq!(more.map(key), ["breakfast", "breakfast", "meal", "fruit", "veg", "cheese", "cheese", "", "dairy", "", "alcohol", "coffee", "plant", "plant"]);

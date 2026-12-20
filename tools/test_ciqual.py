@@ -124,7 +124,7 @@ class Vegetarian(unittest.TestCase):
                 ("Pâte feuilletée, crue", "Puff pastry, raw"), ("Caviar d'aubergine", "Eggplant caviar"),
                 ("Sauce tartare", "Tartare sauce"), ("Fond de tarte", "Pie crust"), ("Potage parmentier", "Leek soup"),
                 ("Oignons confits", "Onion confit"), ("Steak végétal au blé", "Plant-based steak"),
-                ("Terrine de légumes", "Vegetable terrine"), ("Streusel", "Streusel"), ("Bretzel", "Pretzel"),
+                ("Terrine de légumes", "Vegetable terrine"), ("Chausson aux pommes", "Apple turnover"), ("Bretzel", "Pretzel"),
                 ("Cervelle de canut", "Cervelle de canut"), ("Lasagnes aux légumes", "Vegetable lasagna"),
                 ("Saucisse de soja", "Soy sausage"), ("Boulette végétale au soja et/ou blé", "Plant-based meatball"),
                 ("Pané soja, blé et fromage, type cordon bleu", "Breaded soy, wheat and cheese, cordon bleu type"),

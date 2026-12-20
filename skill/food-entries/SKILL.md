@@ -1,15 +1,17 @@
 ---
 name: food-entries
-description: Manage the user's food and sport log (the Energy Balance Google Sheet) via its REST API. Use this skill for ANY request that involves viewing, adding, deleting, querying, or analyzing what the user ate or the sport they did, or their food and activity lists. Trigger whenever the user mentions food entries, food log, food diary, meal tracking, "what did I eat", calories or macros eaten, sport sessions, workouts, or any variation thereof — e.g. "I just had an apple", "remove yesterday's lunch", "what have I been eating this week", "log a 45 min run". Also trigger when the user sends a photo of a nutrition label or of a food package, even with no text or just "add this", or asks to estimate, refine or check the micronutrients (vitamins, minerals) of their foods. This skill is the ONLY correct way to interact with this data.
+description: Manage the user's food and sport log (the Energy Balance Google Sheet) through the Google Sheets connector. Use this skill for ANY request that involves viewing, adding, deleting, querying, or analyzing what the user ate or the sport they did, or their food and activity lists. Trigger whenever the user mentions food entries, food log, food diary, meal tracking, "what did I eat", calories or macros eaten, sport sessions, workouts, or any variation thereof — e.g. "I just had an apple", "remove yesterday's lunch", "what have I been eating this week", "log a 45 min run". Also trigger when the user sends a photo of a nutrition label or of a food package, even with no text or just "add this", or asks to estimate, refine or check the micronutrients (vitamins, minerals) of their foods. This skill is the ONLY correct way to interact with this data.
 ---
 
 # Food Entries Skill (Energy Balance sheet)
 
-The user logs food and sport with the Energy Balance app. Everything lives in one Google Spreadsheet, reached through an Apps Script web app.
+The user logs food and sport with the Energy Balance app. Everything lives in one Google Spreadsheet. The app reaches it through an Apps Script web app; you read and write it with the Google Sheets connector (section 2).
 
 ## 1. Data model
 
 A **day runs from 04:00 to 04:00**: an entry at `2026-12-04T01:30:00` belongs to **3 December**. Use this rule whenever the user says "today", "yesterday", or names a day. Time zones do not matter: all times are the user's wall clock.
+
+The columns each tab can have (the order in the sheet differs: always go by the header row):
 
 | Tab | Columns |
 |---|---|
@@ -22,7 +24,7 @@ A **day runs from 04:00 to 04:00**: an entry at `2026-12-04T01:30:00` belongs to
 - **The dictionary (`foods`) is the source of truth.** A food's values come from its label, its package photo or its barcode (Open Food Facts) when it has one. They are never replaced by values from a database. Keep the product's own name, with the brand in parentheses (`Super Griller 2.0, vegan seitan sausages, organic (Wheaty)`).
 - The app's main views follow **kcal, protein and fibre**. `foods` also holds `carbs`, `fat` and the **micronutrient estimates** of section 5d. They use the same basis as `kcal`: per 100 g for a `g` food, per unit for a `unit` food. An empty cell means unknown, never 0.
 - `food_log` keeps only the kcal, protein and fibre totals (and `carbs`, `fat` on old rows). The micronutrients of an entry come from its food (`food_id`) × the amount eaten. Never add micronutrient columns to `food_log`.
-- The API writes only the columns the tab's header already has, and silently drops the others. So the header of a fresh READ is the list of columns that exist. A column the user adds later (for example `vit_b12_ug`) is filled like the others.
+- The header of a fresh READ is the list of columns that exist. A column the user adds later (for example `vit_b12_ug`) is filled like the others.
 - **Two measures only: grams and units.** There are no millilitres (liquids are weighed: a value per 100 ml counts as per 100 g) and no named portions: a croissant, a slice, a bar, an egg, a glass is **1 unit**.
 - In `foods`, `unit` is `g` (values **per 100 g**) or `unit` (values **per unit**, for a food whose weight is unknown: an egg, a coffee). Older rows may say `pc`: read it as `unit`.
 - `unit_g` is what one unit of a `g` food weighs (Croissant: 55). Blank when the food is only weighed. A food has one unit weight at most: pick the usual size.
@@ -40,49 +42,58 @@ A **day runs from 04:00 to 04:00**: an entry at `2026-12-04T01:30:00` belongs to
 - Grams for protein and fibre.
 - An old `portions` tab may still be in the sheet: it is no longer read. Ignore it.
 
-## 2. Endpoint and key
+## 2. Access: the Google Sheets connector
 
-`config/config.json` (relative to this skill's directory) holds `endpoint_url` and `key`. Read both before any call:
+`config/config.json` (in this skill's directory) holds `spreadsheet_id`, the Energy Balance spreadsheet. Read it first.
 
-```bash
-CFG=<skill-directory>/config/config.json
-URL=$(python3 -c "import json;print(json.load(open('$CFG'))['endpoint_url'])")
-KEY=$(python3 -c "import json;print(json.load(open('$CFG'))['key'])")
-```
+Everything goes through the **Google Sheets connector**: `get_values` to read, `get_spreadsheet` for the tabs' ids, `update_spreadsheet` to write. If these tools are not available in the conversation, ask the user to turn the Google Sheets connector on for this chat, and stop.
 
-Always follow redirects (`curl -L`). Send POST bodies as `text/plain`.
-
-## 3. API
+## 3. Reading and writing
 
 ### READ
-```bash
-curl -sL "$URL?key=$KEY"
-```
-→ `{"ok":true,"tables":{"foods":[…],"activities":[…],"food_log":[…],"sport_log":[…],"settings":[…]}}`. Each row is an object keyed by column name. It always returns **everything**; filter afterwards.
+- `get_values` with range `<tab>!A1:AZ` (`foods`, `food_log`, `sport_log`, `activities`, `settings`). Read the tabs the task needs, fresh, **right before** any write: the app writes to the same sheet.
+- Row 1 is the header. Map columns **by name, never by position**: the order differs between tabs and can change. A row shorter than the header has empty cells at its end.
+- Values come as the sheet shows them (French locale). Numbers have a **decimal comma**: `100,8` is 100.8. Text cells keep a dot (settings `sleep_ratio` `0.65`). Datetimes are text, `2026-12-03T13:00:00`. One typed by hand may show as `2026-12-03 13:00:00`, which means the same.
+- Row numbers: `values[0]` is the header (sheet row 1), so `values[i]` is sheet row i + 1, and its 0-based `rowIndex` for writes is `i`.
+- Tab ids for writes: `get_spreadsheet` with `fields` `["sheets.properties.sheetId", "sheets.properties.title"]`.
 
-### WRITE (create, update, delete)
-```bash
-curl -sL -X POST -H "Content-Type: text/plain" --data @ops.json "$URL"
-```
-with `ops.json`:
+### WRITE: one `update_spreadsheet` call
+All the changes of one request go in **one** `update_spreadsheet` call, as a list of `requests`. They are applied in order, all or none. Every cell is written **typed**:
+- `{"userEnteredValue": {"stringValue": "…"}}` for text: `id`, `food_id`, `activity_id`, `datetime`, `start`, names, `unit`, `tags`, `barcode`, `pinned`, `size`, `intensity`, `icon`, `default_portion`, `ciqual_code`, `ciqual_name`, and every `settings` value;
+- `{"userEnteredValue": {"numberValue": 9.3}}` for amounts: `kcal`, `protein`, `carbs`, `fat`, `fibre`, `quantity`, `default_qty`, `unit_g`, `minutes`, `kcal_per_hour`, `met`, `default_min` and the estimate columns;
+- `{}` for an empty cell.
+
+**Never use `update_values` or `append_values`**: they read text as if it were typed by hand. A datetime becomes a date, a barcode loses its leading zeros, and `9.3` becomes the 9th of March.
+
+The rest of this skill says `put` and `del`. They mean:
+- **`put`, new row:** `appendCells` on the tab's `sheetId`, with `"fields": "userEnteredValue"` and one cell per header column, in header order (`{}` where there is nothing). The `id` is a fresh UUID v4 (`python3 -c "import uuid;print(uuid.uuid4())"`).
+- **`put` on an existing row** (same `id`, or same `key` in `settings`): `updateCells` with `"start": {"sheetId": …, "rowIndex": …, "columnIndex": …}` and `"fields": "userEnteredValue"`, for the changed cells only (one request per cell, or per run of adjacent cells).
+- **`del`:** `deleteDimension` with `{"range": {"sheetId": …, "dimension": "ROWS", "startIndex": rowIndex, "endIndex": rowIndex + 1}}`. Put the deletions after the other requests of the call, highest row first, so the other row numbers stay right.
+- **A column the header lacks:** an older sheet may have no `size` column, for example. Add it first with `updateCells`: its name as a `stringValue` in the first empty cell of row 1. Never write under a column that has no header.
+
+Example: log two croissants at 13:00, when the `food_log` header is `id, datetime, food_id, food, quantity, unit, kcal, protein, carbs, fat, fibre`:
 ```json
-{"key":"<KEY>","ops":[
-  {"op":"put","table":"food_log","row":{"id":"<new uuid4>","datetime":"2026-12-03T13:00:00","food_id":"<apple's id>","food":"Apple","quantity":1,"unit":"unit","kcal":94,"protein":0.5,"fibre":4.3}},
-  {"op":"del","table":"food_log","id":"<existing id>"}
-]}
+{"requests": [{"appendCells": {"sheetId": <food_log's sheetId>, "fields": "userEnteredValue", "rows": [{"values": [
+  {"userEnteredValue": {"stringValue": "<new uuid4>"}},
+  {"userEnteredValue": {"stringValue": "2026-12-03T13:00:00"}},
+  {"userEnteredValue": {"stringValue": "<the croissant's id>"}},
+  {"userEnteredValue": {"stringValue": "Croissant / pain au chocolat"}},
+  {"userEnteredValue": {"numberValue": 2}},
+  {"userEnteredValue": {"stringValue": "unit"}},
+  {"userEnteredValue": {"numberValue": 463.7}},
+  {"userEnteredValue": {"numberValue": 8.5}},
+  {}, {},
+  {"userEnteredValue": {"numberValue": 3}}
+]}]}}]}
 ```
-→ `{"ok":true,"applied":2}`.
-- `put` inserts the row, or **updates** the row with the same `id` (only the columns given). For `settings`, the identifying column is `key`.
-- `del` removes the row with that id. It is not an error if the row does not exist.
-- **You must create the id** for new rows: a fresh UUID v4 (`python3 -c "import uuid;print(uuid.uuid4())"`).
-- Ops are applied in order. Retrying a whole batch is safe.
+After the call, READ the rows you touched and check them. The app shows the change after its next sync.
 
 ## 4. Sacred rules
-1. **Datetime format is sacred:** exactly `yyyy-MM-dd'T'HH:mm:ss` (e.g. `2026-03-31T14:30:00`). No zone, no milliseconds, no date-only strings.
+1. **Datetime format is sacred:** exactly `yyyy-MM-dd'T'HH:mm:ss` (e.g. `2026-03-31T14:30:00`), written as text. No zone, no milliseconds, no date-only strings.
 2. **No empty required fields:** a food row needs `id, datetime, food, quantity, unit, kcal`; a sport row needs `id, start, minutes, activity, kcal`. Protein and fibre may be 0 if unknown, but say so.
-3. **IDs for update/delete come from a fresh READ**, never from memory or a guess.
+3. **IDs and row numbers for an update or a delete come from a fresh READ** made right before the write, never from memory or a guess.
 4. **Confirm before every write.** Show exactly what will be written or deleted.
-5. **Use the URL and key from `config/config.json`.** If calls fail with `bad key` or non-JSON output, tell the user that the config may need updating (after a redeployment the URL can change).
+5. **Typed cells only** (section 3), in the spreadsheet named by `config/config.json`.
 
 ## 5. Adding food
 1. Resolve the **datetime**, on the half hour (explicit date/time; "just now" → now; meal words → breakfast 08:00, lunch 12:30, snack 15:00, dinner 19:30, stated in the confirmation; otherwise ask).
@@ -95,14 +106,14 @@ with `ops.json`:
 3. If not in `foods`, **create the food first**, never a log row with typed-in totals: a `foods` row with kcal, protein, carbs, fat and fibre **per 100 g** from the label (or, for a food without one, such as a bakery pastry or a home-cooked dish, from the closest Ciqual food or recipe, section 5d), its `unit_g` when it comes in units, its `tags` (section 5c) and its **micronutrient estimates** (section 5d), all in the same `put`. Say which values are estimates. Then log it as in step 2.
 4. **Merge**: if `food_log` already has a row with the same `food_id`, `unit`, `size` and `datetime`, `put` that row with the summed quantity and totals instead of adding one.
 5. Confirm, for example: `2026-12-03T13:00:00 — Croissant ×2 (110 g) — 462 kcal, P 9 Fi 2.6. OK?`
-6. One POST with one `put` per row.
+6. One write call (section 3) with one `put` per row.
 
 ## 5b. A food from a photo of its label
 The user sends a photo of a nutrition table (and maybe of the package front).
 1. Read from the photo: the product name and brand if visible, and per 100 g (per 100 ml counts as per 100 g): kcal (if only kJ is printed, kJ ÷ 4.184), fat, saturated fat, carbs, sugars, fibre, protein, salt, and any vitamin or mineral line (for example "Calcium 120 mg"). Ignore the per-portion and %RI columns. "Traces" or "<0.5 g" → 0 or 0.5 as printed. Fibre not printed → 0, and say so. Note the portion size if printed ("par biscuit (12,5 g)"): it is the `unit_g`.
 2. Fresh READ. If a food with that name or barcode already exists, say so and use it instead of creating a duplicate. If a barcode is visible (or the user types one), write its digits in `barcode` as text, keeping leading zeros: the app's scanner then finds the food.
 3. Show what you read and ask in one message: the name to use (propose a short one, e.g. `Galettes de riz (Bjorg)`), the unit weight if one is printed, the usual amount, the tags you propose, the Ciqual food your micronutrient estimate is based on (section 5d, one line), and whether to log some now (how much, when). Values you could not read clearly: ask, never guess silently.
-4. One POST: `put` into `foods` (`unit` `g`, label values per 100 g, `unit_g`, `default_qty`/`default_portion`, `tags`, `pinned` empty unless asked, and the estimate columns), and the `food_log` row if the user wants it logged (section 5, step 2).
+4. One write call: `put` into `foods` (`unit` `g`, label values per 100 g, `unit_g`, `default_qty`/`default_portion`, `tags`, `pinned` empty unless asked, and the estimate columns), and the `food_log` row if the user wants it logged (section 5, step 2).
 5. Tell the user the food is now in the app's list after its next sync.
 
 ## 5c. Tags
@@ -134,7 +145,7 @@ Labels rarely print vitamins and minerals, so every food gets **estimates** of t
 When the user asks to refine, complete or check the micronutrients ("estimate the micronutrients of my foods", "add vitamin B12 to the foods"):
 1. Fresh READ. List the foods whose estimate columns are empty, all of them if a new column was just added, or the foods the user names.
 2. Propose a table: food, the proposed Ciqual basis (code and name, marked *approximate* when loose), and 3 or 4 telling values (for example iron, calcium, vit D). Flag foods with no sensible basis and leave them empty.
-3. After the user agrees, one POST with one `put` per food containing only `id`, `ciqual_code`, `ciqual_name` and the estimate columns. Never change the name, kcal, protein, carbs, fat, fibre, tags or barcode while doing this.
+3. After the user agrees, one write call with one `put` per food containing only `id`, `ciqual_code`, `ciqual_name` and the estimate columns. Never change the name, kcal, protein, carbs, fat, fibre, tags or barcode while doing this.
 
 ## 6. Adding sport
 Resolve `start` (on the half hour) and `minutes`; `kcal` always follows: `kcal_per_hour` × minutes / 60, × 0.8 if the user says it was an easy session (`intensity` `low`), × 1.2 if hard (`high`), and `activity_id` is the activity's id. Never put a speed or intensity in an activity's name: use the session's `intensity`. If the activity is not in `activities`, create it first: `kcal_per_hour` = round(MET × `weight_kg` from `settings`), with the MET from the Compendium of Physical Activities, and `met` = `kcal_per_hour` ÷ `weight_kg` (3 decimals). Tell the user the kcal per hour, and that it is an estimate; not the MET. If only an end ("I just ran 45 min") is known, `start` = end − duration. Confirm, then `put` into `sport_log`.
@@ -151,6 +162,7 @@ Resolve `start` (on the half hour) and `minutes`; `kcal` always follows: `kcal_p
 - Energy burnt (if asked) counts from the bedtime before the day to its bedtime: maintenance for the day: `maintenance_kcal` from `settings`, or when it is `auto`, (10 × `weight_kg` + 6.25 × `height_cm` − 5 × `age` + 5 for `sex` m, − 161 for f) × `daily_activity`, rounded to 10 kcal (2200 if the profile is incomplete); plus for each sport session max(0, kcal − the basal share of that time). The basal rate while asleep (`sleep_from`→`sleep_to`) is `sleep_ratio` × the awake rate, and the day sums to the maintenance figure.
 
 ## 9. Errors
-- `{"ok":false,"error":…}` or a non-JSON answer: report it as is and suggest checking the URL and key in `config/config.json`.
-- If `applied` differs from the number of ops sent, report the discrepancy.
+- If the connector can't find or open the spreadsheet, report it as is. Suggest checking `spreadsheet_id` in `config/config.json`, and that the connector is signed in to the Google account that owns the sheet.
+- A failed `update_spreadsheet` call applies nothing: report the error and don't retry blindly.
+- If the READ after a write doesn't show what you wrote, report the difference.
 - Never write after a failed validation: report and ask.

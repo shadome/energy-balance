@@ -1068,18 +1068,4 @@ pub fn start() {
     let _ = win().set_interval_with_callback_and_timeout_and_arguments_0(every.as_ref().unchecked_ref(), 30_000);
     every.forget();
     spawn_local(sync(true));
-    spawn_local(load_ciqual());
-}
-
-/// The Ciqual food table, from the files served with the app (cached by the service worker for offline use).
-async fn load_ciqual() {
-    let index = fetch_text(crate::ciqual::INDEX_URL, None).await;
-    let groups = fetch_text(crate::ciqual::GROUPS_URL, None).await;
-    match index.and_then(|i| groups.and_then(|g| crate::ciqual::Ciqual::parse(&i, &g))) {
-        Ok(c) => {
-            with(|s| s.ciqual = Some(c));
-            render_soft();
-        }
-        Err(e) => web_sys::console::warn_1(&format!("Ciqual not loaded: {e}").into()),
-    }
 }

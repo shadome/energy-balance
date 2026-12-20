@@ -266,5 +266,34 @@ class Build2025(unittest.TestCase):
             self.assertEqual(groups[1]["sub"][0]["fr"], "œufs")
 
 
+class Published(unittest.TestCase):
+    """The extract in data/, which the food-entries skill reads to estimate micronutrients."""
+
+    def test_extract(self):
+        data = Path(__file__).resolve().parent.parent / "data"
+        if not (data / "ciqual-index.json").exists():
+            self.skipTest("no extract in data/")
+        index = json.loads((data / "ciqual-index.json").read_text(encoding="utf-8"))
+        nut = json.loads((data / "ciqual-nutrients.json").read_text(encoding="utf-8"))
+        foods = {f[0]: dict(zip(index["fields"], f)) for f in index["foods"]}
+        self.assertGreater(len(foods), 2000)
+        self.assertTrue(all(f["fr"] for f in foods.values()))
+        self.assertEqual(nut["codes"], [f[0] for f in index["foods"]])
+        # Kept: baguette, tofu, falafel, gooseberry ("groseille à maquereau").
+        # Left out: chicken nuggets with soy, Cantonese rice, ham sandwich.
+        for code in (7001, 20904, 25590, 13020):
+            self.assertIn(code, foods)
+        for code in (1033, 25088, 25517):
+            self.assertNotIn(code, foods)
+        bread = foods[7001]
+        self.assertEqual((bread["kcal"], bread["protein"], bread["carbs"]), (287, 8.27, 58.3))
+        col = dict(zip(nut["keys"], nut["values"]))
+        self.assertEqual(col["iodine"][nut["codes"].index(7111)], "<2.5")
+        for key in ("sugars", "sat_fat", "salt", "calcium", "iron", "magnesium", "potassium", "zinc",
+                    "iodine", "selenium", "vit_a", "vit_d", "vit_b12", "vit_c", "vit_b9", "vit_e"):
+            self.assertIn(key, col, "a key the skill names")
+        self.assertFalse(any(f["fr"].startswith(("Jambon", "Poulet", "Saumon")) for f in foods.values()))
+
+
 if __name__ == "__main__":
     unittest.main()

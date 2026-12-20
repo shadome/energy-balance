@@ -57,7 +57,7 @@ Every screen fits the phone: the header, the totals and the chart stay put, and 
 ### Foods from a label
 For products that Open Food Facts doesn't know, two ways that cost nothing:
 - **Paste label** in the food form. Point Google Lens at the nutrition table (camera app, or the Lens button in Google Photos), choose *Text → Select all → Copy*, then paste into the box. On an iPhone, Live Text does the same. The app reads the kcal (or kJ), fibre and protein per 100 g (per 100 ml is taken as per 100 g), and the portion size when one is printed ("par biscuit (12,5 g)"), which becomes the weight of one unit. It understands French, English, German, Italian, Spanish and Dutch labels, row by row or column by column. Fields it can't find stay empty and are named. Check them against the label, type the name, save.
-- **The Claude app with the `food-entries` skill** (no API key: it runs on your Claude plan). Send a photo of the label: Claude reads it, asks you the name and the amount, creates the food (with its unit weight and tags) in the sheet and logs it. The app picks it up at its next sync.
+- **The Claude app with the `food-entries` skill** (no API key: it runs on your Claude plan). Send a photo of the label: Claude reads it, asks you the name and the amount, creates the food (with its unit weight, its tags and estimated micronutrients) in the sheet and logs it. The app picks it up at its next sync.
 
 ### Offline
 Everything you add is shown and kept on the phone at once, then sent to the sheet in the background. Changes made without signal wait (the top-right badge shows "N unsent") and go out when the connection is back. Edits made directly in the sheet are fetched when the app is opened, or with the badge / **Sync now**.
@@ -67,13 +67,15 @@ Edit it freely. Keep the header row, and keep datetimes as text in the form `202
 
 | Tab | Columns |
 |---|---|
-| `foods` | `id, name, unit` (`g`: values per 100 g; `unit`: values per unit, its weight unknown), `kcal, protein, fibre` (`carbs, fat` may be there too: the app ignores them), `default_qty, default_portion` (the usual amount: 2 + `unit`, or 150 + blank for 150 g), `unit_g` (what one unit weighs, for a food in g; blank if none), `pinned` (x or blank), `barcode`, `tags` (comma-separated, lowercase: `proteins, home cooked`) |
+| `foods` | `id, name, unit` (`g`: values per 100 g; `unit`: values per unit, its weight unknown), `kcal, protein, fibre` (`carbs, fat` may be there too: the app doesn't use them yet), `default_qty, default_portion` (the usual amount: 2 + `unit`, or 150 + blank for 150 g), `unit_g` (what one unit weighs, for a food in g; blank if none), `pinned` (x or blank), `barcode`, `tags` (comma-separated, lowercase: `proteins, home cooked`), then optional micronutrient estimates (below) |
 | `activities` | `id, name, kcal_per_hour` (total, basal included), `met` (kcal per hour ÷ `weight_kg`, to 3 decimals: never shown, it lets the kcal per hour follow the weight; blank on a row from before, which gets one at the next weight change), `default_min, pinned`, `icon` (optional: `bike`, `dumbbell`, `badminton`, `table-tennis`, `tennis`, `run`, `walk`, `hike`, `swim`, `yoga`, `football`, `basketball`, `volleyball`, `boxing`, `kayak`, `ski`, `skate`, `golf`, `cardio`, `other`) |
 | `food_log` | `id, datetime, food_id, food, quantity, unit` (`g` or `unit`: 3 + `unit`), `kcal, protein, fibre` (totals for that quantity, the size included), `size` (`low` −20 %, `high` +20 % for a portion in units smaller or bigger than usual, blank otherwise) |
 | `sport_log` | `id, start, minutes, activity_id, activity, kcal` (total), `intensity` (`low` −20 %, `high` +20 %, blank for the average) |
 | `settings` | `key, value`: `maintenance_kcal` (a number, or `auto` for the estimate), `weight_kg`, `height_cm`, `age`, `sex` (m or f), `daily_activity` (1.2 to 1.725), `sleep_from`, `sleep_to`, `sleep_ratio` |
 
 Each log row keeps its own kcal, protein and fibre, copied when it was logged, so editing a food later never rewrites the past. Extra columns you add are left alone, and so is an old `portions` tab: the unit weight is now a column of `foods`.
+
+**Your foods are the source of truth.** Their values come from the label, the barcode (Open Food Facts) or Claude's estimate, and nothing replaces them. Vitamins and minerals are rarely on labels, so the `food-entries` skill adds **estimates** in extra `foods` columns: `sugars_g, sat_fat_g, salt_g, calcium_mg, iron_mg, magnesium_mg, potassium_mg, zinc_mg, iodine_ug, selenium_ug, vit_a_ug, vit_d_ug` (same basis as `kcal`; blank = unknown). It takes them from the closest food of the Ciqual table (below), and `ciqual_code` / `ciqual_name` say which. Claude fills them for every food it creates, and for the others when you ask ("estimate the micronutrients of my foods"). Values printed on the label always win.
 
 **Tags** are free words: whatever the foods carry becomes a choice in *Add food*, sorted A→Z. Keep about ten of them so each shows a fraction of the list; rename or merge them in the sheet (or ask Claude with the `food-entries` skill) whenever the list needs tidying.
 
@@ -88,7 +90,7 @@ Each log row keeps its own kcal, protein and fibre, copied when it was logged, s
 | `web/` | Sources of the page shell, stylesheet, service worker and manifest |
 | `icons/`, `fonts/` | App icons and fonts, served as they are |
 | `apps-script/Code.gs` | The Google Sheets backend |
-| `skill/food-entries/SKILL.md` | The Claude skill for the sheet (log, query, foods from a label photo) |
+| `skill/food-entries/SKILL.md` | The Claude skill for the sheet (log, query, foods from a label photo, micronutrient estimates) |
 | `index.html`, `sw.js`, `style.css`, `manifest.webmanifest`, `pkg/` | The built app served by GitHub Pages (generated by `build.sh`: do not edit) |
 | `tools/` | Browser test, Apps Script test, icon renderer |
 
@@ -106,7 +108,7 @@ Commit and push. GitHub Pages (Settings → Pages → Deploy from a branch: `mai
 Tests: `cargo test` (logic), `python3 -m unittest tools/test_ciqual.py` (the Ciqual import), `node tools/gs-test.js` (Apps Script against a fake sheet), and `node tools/e2e.js` (the built app in a phone-sized Chromium against a fake sheet; first serve the repository root on port 8765, e.g. `python3 -m http.server 8765`).
 
 ### The Ciqual food table
-The app comes with the French food composition table **Ciqual 2025** (Anses), vegetarian, in `data/ciqual-*.json`. It is loaded at start, cached for offline use under its own version, and kept in memory rather than in the phone's storage. It is built in two steps:
+The French food composition table **Ciqual 2025** (Anses), vegetarian, is kept in `data/ciqual-*.json` and published with the app (for example `https://shadome.github.io/energy-balance/data/ciqual-index.json`). The app doesn't load it: it is the reference Claude uses to estimate the micronutrients of your foods (see *The sheet*). It is built in two steps:
 1. **Fetch:** on GitHub, Actions → *Fetch Ciqual* → *Run workflow* (`tools/ciqual_fetch.py`). It downloads the official files into `data/raw/`, checks them against the published checksums, and commits them with `SOURCES.tsv` (where each came from). It tries Recherche Data Gouv first, then the Ciqual team's Zenodo deposit, which has the English table and the XML files with the French names.
 2. **Import:** `pip install openpyxl`, then `python3 tools/ciqual.py`. It writes:
    - `ciqual-index.json`: names, groups, and kcal, protein, carbs, fat and fibre per 100 g;
@@ -115,9 +117,9 @@ The app comes with the French food composition table **Ciqual 2025** (Anses), ve
    - `ciqual-components.json`: each component's short key, Ciqual label and unit;
    - `ciqual-excluded.tsv`: the foods left out and the rule that matched, to review.
 
-   Then `./build.sh`. Tests: `python3 -m unittest tools/test_ciqual.py`.
+   Then commit `data/`. Tests: `python3 -m unittest tools/test_ciqual.py`.
 
-The 2025 bundle has 2,376 of Ciqual's 3,484 foods, with 74 components each. Meat, fish, seafood and baby food are left out: the meat and fish subgroups whole (eggs and meat substitutes stay), and elsewhere any food whose French or English name has a meat or fish word, unless it says it is plant-based. Dishes, sauces and averages usually made with meat or fish, and sweets made with gelatin, are left out by hand. A wrong call is fixed by hand in `data/ciqual-veg-overrides.tsv` (Ciqual code, `keep` or `drop`, why). In the files, an unknown value is `null`, traces are `"t"` and "less than x" is `"<x"`; both count as 0 in totals.
+The 2025 extract has 2,376 of Ciqual's 3,484 foods, with 74 components each. Meat, fish, seafood and baby food are left out: the meat and fish subgroups whole (eggs and meat substitutes stay), and elsewhere any food whose French or English name has a meat or fish word, unless it says it is plant-based. Dishes, sauces and averages usually made with meat or fish, and sweets made with gelatin, are left out by hand. A wrong call is fixed by hand in `data/ciqual-veg-overrides.tsv` (Ciqual code, `keep` or `drop`, why). In the files, an unknown value is `null`, traces are `"t"` and "less than x" is `"<x"`; both count as 0 in totals.
 
 ## Credits
 - Food composition data: Anses. 2025. *Table de composition nutritionnelle des aliments Ciqual*. DOI [10.57745/RDMHWY](https://doi.org/10.57745/RDMHWY). [Licence Ouverte / Etalab 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/). The files come from the Ciqual team's deposit on [Zenodo](https://zenodo.org/records/17550133) (CC BY 4.0). Filtered (vegetarian) and reformatted.

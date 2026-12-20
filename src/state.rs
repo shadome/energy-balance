@@ -114,8 +114,6 @@ pub struct State {
     pub install: Install,
     /// The build's version, shown in Settings.
     pub version: String,
-    /// The Ciqual food table bundled with the app, once loaded (not kept in localStorage).
-    pub ciqual: Option<crate::ciqual::Ciqual>,
     idgen: Box<dyn FnMut() -> String>,
 }
 
@@ -209,7 +207,6 @@ impl State {
             off_msg: String::new(),
             install: Install::Waiting,
             version: String::new(),
-            ciqual: None,
             idgen,
         }
     }

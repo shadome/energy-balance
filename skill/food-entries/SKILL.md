@@ -1,6 +1,6 @@
 ---
 name: food-entries
-description: Manage the user's food and sport log (the Energy Balance Google Sheet) via its REST API. Use this skill for ANY request that involves viewing, adding, deleting, querying, or analyzing what the user ate or the sport they did, or their food and activity lists. Trigger whenever the user mentions food entries, food log, food diary, meal tracking, "what did I eat", calories or macros eaten, sport sessions, workouts, or any variation thereof — e.g. "I just had an apple", "remove yesterday's lunch", "what have I been eating this week", "log a 45 min run". Also trigger when the user sends a photo of a nutrition label or of a food package, even with no text or just "add this". This skill is the ONLY correct way to interact with this data.
+description: Manage the user's food and sport log (the Energy Balance Google Sheet) via its REST API. Use this skill for ANY request that involves viewing, adding, deleting, querying, or analyzing what the user ate or the sport they did, or their food and activity lists. Trigger whenever the user mentions food entries, food log, food diary, meal tracking, "what did I eat", calories or macros eaten, sport sessions, workouts, or any variation thereof — e.g. "I just had an apple", "remove yesterday's lunch", "what have I been eating this week", "log a 45 min run". Also trigger when the user sends a photo of a nutrition label or of a food package, even with no text or just "add this", or asks to estimate, refine or check the micronutrients (vitamins, minerals) of their foods. This skill is the ONLY correct way to interact with this data.
 ---
 
 # Food Entries Skill (Energy Balance sheet)
@@ -15,11 +15,14 @@ A **day runs from 04:00 to 04:00**: an entry at `2026-12-04T01:30:00` belongs to
 |---|---|
 | `food_log` | `id, datetime, food_id, food, quantity, unit, kcal, protein, fibre, size` (may also have `carbs, fat`) |
 | `sport_log` | `id, start, minutes, activity_id, activity, kcal, intensity` |
-| `foods` | `id, name, unit, kcal, protein, fibre, default_qty, default_portion, unit_g, pinned, barcode, tags` (may also have `carbs, fat`) |
+| `foods` | `id, name, unit, kcal, protein, carbs, fat, fibre, default_qty, default_portion, unit_g, pinned, barcode, tags`, then the estimate columns: `ciqual_code, ciqual_name, sugars_g, sat_fat_g, salt_g, calcium_mg, iron_mg, magnesium_mg, potassium_mg, zinc_mg, iodine_ug, selenium_ug, vit_a_ug, vit_d_ug` (section 5d) |
 | `activities` | `id, name, kcal_per_hour, met, default_min, pinned, icon` |
 | `settings` | `key, value` (`maintenance_kcal`, `weight_kg`, `height_cm`, `age`, `sex`, `daily_activity`, `sleep_from`, `sleep_to`, `sleep_ratio`) |
 
-- The app follows **kcal, protein and fibre** only. Old rows may carry `carbs` and `fat`: leave them, don't fill them in new rows.
+- **The dictionary (`foods`) is the source of truth.** A food's values come from its label, its package photo or its barcode (Open Food Facts) when it has one. They are never replaced by values from a database. Keep the product's own name, with the brand in parentheses (`Super Griller 2.0, vegan seitan sausages, organic (Wheaty)`).
+- The app's main views follow **kcal, protein and fibre**. `foods` also holds `carbs`, `fat` and the **micronutrient estimates** of section 5d. They use the same basis as `kcal`: per 100 g for a `g` food, per unit for a `unit` food. An empty cell means unknown, never 0.
+- `food_log` keeps only the kcal, protein and fibre totals (and `carbs`, `fat` on old rows). The micronutrients of an entry come from its food (`food_id`) × the amount eaten. Never add micronutrient columns to `food_log`.
+- The API writes only the columns the tab's header already has, and silently drops the others. So the header of a fresh READ is the list of columns that exist. A column the user adds later (for example `vit_b12_ug`) is filled like the others.
 - **Two measures only: grams and units.** There are no millilitres (liquids are weighed: a value per 100 ml counts as per 100 g) and no named portions: a croissant, a slice, a bar, an egg, a glass is **1 unit**.
 - In `foods`, `unit` is `g` (values **per 100 g**) or `unit` (values **per unit**, for a food whose weight is unknown: an egg, a coffee). Older rows may say `pc`: read it as `unit`.
 - `unit_g` is what one unit of a `g` food weighs (Croissant: 55). Blank when the food is only weighed. A food has one unit weight at most: pick the usual size.
@@ -89,17 +92,17 @@ with `ops.json`:
    - totals: for grams, values × grams / 100; for units of a `g` food, values × quantity × `unit_g` / 100; for a `unit` food, values × quantity;
    - a portion in units the user calls big or small ("a big plate", "a small bowl"): totals × 1.2 with `size` `high`, or × 0.8 with `size` `low`;
    - `food_id` = the food's id, `food` = its name, `unit` = `g` or `unit`.
-3. If not in `foods`, **create the food first**, never a log row with typed-in totals: a `foods` row with kcal, protein and fibre **per 100 g** from the label or general knowledge, its `unit_g` when it comes in units, and its `tags` (section 5c). Say which values are estimates. Then log it as in step 2.
+3. If not in `foods`, **create the food first**, never a log row with typed-in totals: a `foods` row with kcal, protein, carbs, fat and fibre **per 100 g** from the label (or, for a food without one, such as a bakery pastry or a home-cooked dish, from the closest Ciqual food or recipe, section 5d), its `unit_g` when it comes in units, its `tags` (section 5c) and its **micronutrient estimates** (section 5d), all in the same `put`. Say which values are estimates. Then log it as in step 2.
 4. **Merge**: if `food_log` already has a row with the same `food_id`, `unit`, `size` and `datetime`, `put` that row with the summed quantity and totals instead of adding one.
 5. Confirm, for example: `2026-12-03T13:00:00 — Croissant ×2 (110 g) — 462 kcal, P 9 Fi 2.6. OK?`
 6. One POST with one `put` per row.
 
 ## 5b. A food from a photo of its label
 The user sends a photo of a nutrition table (and maybe of the package front).
-1. Read from the photo: the product name and brand if visible, and per 100 g (per 100 ml counts as per 100 g): kcal (if only kJ is printed, kJ ÷ 4.184), fibre, protein. Ignore the per-portion and %RI columns. "Traces" or "<0.5 g" → 0 or 0.5 as printed. Fibre not printed → 0, and say so. Note the portion size if printed ("par biscuit (12,5 g)"): it is the `unit_g`.
-2. Fresh READ. If a food with that name or barcode already exists, say so and use it instead of creating a duplicate.
-3. Show what you read and ask in one message: the name to use (propose a short one, e.g. `Galettes de riz (Bjorg)`), the unit weight if one is printed, the usual amount, the tags you propose, and whether to log some now (how much, when). Values you could not read clearly: ask, never guess silently.
-4. One POST: `put` into `foods` (`unit` `g`, values per 100 g, `unit_g`, `default_qty`/`default_portion`, `tags`, `pinned` empty unless asked), and the `food_log` row if the user wants it logged (section 5, step 2).
+1. Read from the photo: the product name and brand if visible, and per 100 g (per 100 ml counts as per 100 g): kcal (if only kJ is printed, kJ ÷ 4.184), fat, saturated fat, carbs, sugars, fibre, protein, salt, and any vitamin or mineral line (for example "Calcium 120 mg"). Ignore the per-portion and %RI columns. "Traces" or "<0.5 g" → 0 or 0.5 as printed. Fibre not printed → 0, and say so. Note the portion size if printed ("par biscuit (12,5 g)"): it is the `unit_g`.
+2. Fresh READ. If a food with that name or barcode already exists, say so and use it instead of creating a duplicate. If a barcode is visible (or the user types one), write its digits in `barcode` as text, keeping leading zeros: the app's scanner then finds the food.
+3. Show what you read and ask in one message: the name to use (propose a short one, e.g. `Galettes de riz (Bjorg)`), the unit weight if one is printed, the usual amount, the tags you propose, the Ciqual food your micronutrient estimate is based on (section 5d, one line), and whether to log some now (how much, when). Values you could not read clearly: ask, never guess silently.
+4. One POST: `put` into `foods` (`unit` `g`, label values per 100 g, `unit_g`, `default_qty`/`default_portion`, `tags`, `pinned` empty unless asked, and the estimate columns), and the `food_log` row if the user wants it logged (section 5, step 2).
 5. Tell the user the food is now in the app's list after its next sync.
 
 ## 5c. Tags
@@ -109,6 +112,29 @@ The app's *Add food* window shows ★ Favourites, then one button per tag found 
 - Keep **about ten tags** in all, each holding a fraction of the list. Reuse the existing ones (list them from a fresh READ) before inventing one.
 - *Favourites* is not a tag: it is the `pinned` column.
 - To refine (rename, merge, split, retag), READ, propose the new tag of each food as a table, and after the user agrees, one `put` per changed food with only `id` and `tags`.
+
+## 5d. Micronutrient estimates
+Labels rarely print vitamins and minerals, so every food gets **estimates** of them, based on the closest food of the French Ciqual 2025 table. Ciqual is only a reference here: it never replaces a value the food already has.
+- **When:** every time you create a food (sections 5 and 5b), in the same `put`, without a separate question. The confirmation names the basis in one line, e.g. `Micronutrients estimated from Ciqual 25232, Plant-based sausage with wheat or seitan`. The user can refuse it. Also on request (section 5e).
+- **Columns:** `sugars_g, sat_fat_g, salt_g, calcium_mg, iron_mg, magnesium_mg, potassium_mg, zinc_mg, iodine_ug, selenium_ug, vit_a_ug, vit_d_ug`, plus any other estimate column the header has (the unit is in its name). Fill them per 100 g (per unit for a `unit` food: Ciqual's value × the unit's weight / 100).
+- **What wins:** anything printed on the label (sugars, saturated fat, salt, carbs, fat, a vitamin or mineral line) is copied from the label. Ciqual fills only the rest. For a food without a label, Ciqual also gives kcal, protein, carbs, fat and fibre, and you say they are estimates.
+- **Choosing the basis:** the Ciqual food of the same kind and the same state (raw or cooked, dried, prepacked or from a bakery). For a dish, use a weighted mix of its ingredients, or an average of 2–3 close foods.
+- **Recording it:** `ciqual_code` is the code, or several codes separated by `, ` (for a mix). `ciqual_name` is the Ciqual name, starting with:
+  - `Approximate: ` when the match is loose (a regional pastry estimated from *Brioche (average)*);
+  - `Recipe: ` for a weighted mix (`Recipe: green lentils, boiled (200 g) + soy sauce (10 g)`);
+  - `Average of: ` for an average of close foods.
+- **Ciqual's special values:** a missing value (`-`, empty or `null`) leaves the cell empty, meaning unknown. `traces` (`t`) is 0. `< x` is x ÷ 2.
+- **Where to find Ciqual:** the app's repository publishes a vegetarian extract of Ciqual 2025 (Anses, Licence Ouverte / Etalab 2.0):
+  - `https://shadome.github.io/energy-balance/data/ciqual-index.json`: `fields` names the columns of each row in `foods`: code, French and English names, group codes, then kcal, protein, carbs, fat and fibre per 100 g.
+  - `https://shadome.github.io/energy-balance/data/ciqual-nutrients.json`: all 74 components. `values[k][i]` is component `keys[k]` of food `codes[i]`. The keys are `sugars, sat_fat, salt, calcium, iron, magnesium, potassium, zinc, iodine, selenium, vit_a, vit_d` (and `vit_b12`, `vit_c`, `vit_b9`, `vit_e`…), in g, mg or µg per 100 g like the sheet's columns.
+
+  Fetch them with code when you can (search the French and English names). Otherwise estimate from what you know of Ciqual or of typical compositions, and say the values are from memory.
+
+## 5e. Refining the dictionary's estimates (on request)
+When the user asks to refine, complete or check the micronutrients ("estimate the micronutrients of my foods", "add vitamin B12 to the foods"):
+1. Fresh READ. List the foods whose estimate columns are empty, all of them if a new column was just added, or the foods the user names.
+2. Propose a table: food, the proposed Ciqual basis (code and name, marked *approximate* when loose), and 3 or 4 telling values (for example iron, calcium, vit D). Flag foods with no sensible basis and leave them empty.
+3. After the user agrees, one POST with one `put` per food containing only `id`, `ciqual_code`, `ciqual_name` and the estimate columns. Never change the name, kcal, protein, carbs, fat, fibre, tags or barcode while doing this.
 
 ## 6. Adding sport
 Resolve `start` (on the half hour) and `minutes`; `kcal` always follows: `kcal_per_hour` × minutes / 60, × 0.8 if the user says it was an easy session (`intensity` `low`), × 1.2 if hard (`high`), and `activity_id` is the activity's id. Never put a speed or intensity in an activity's name: use the session's `intensity`. If the activity is not in `activities`, create it first: `kcal_per_hour` = round(MET × `weight_kg` from `settings`), with the MET from the Compendium of Physical Activities, and `met` = `kcal_per_hour` ÷ `weight_kg` (3 decimals). Tell the user the kcal per hour, and that it is an estimate; not the MET. If only an end ("I just ran 45 min") is known, `start` = end − duration. Confirm, then `put` into `sport_log`.
@@ -121,6 +147,7 @@ Resolve `start` (on the half hour) and `minutes`; `kcal` always follows: `kcal_p
 - Filter by app day (04:00 → 04:00), name, and so on, after the READ.
 - Show results as plain ASCII tables (never an HTML page or a React app), with the id column when rows may be deleted or edited. Include a TOTAL row for kcal, protein and fibre.
 - Nutrition comes from the **stored totals** in `food_log`; estimate only for rows whose values are 0 or missing, and say which.
+- Micronutrients (asked for a day or a period): for each entry, take its food's estimate columns × the grams eaten / 100 (× the quantity for a `unit` food). Leave out cells that are empty, and say how much of what was eaten has a known value ("iron known for 85 % of the grams"). They are estimates: say so.
 - Energy burnt (if asked) counts from the bedtime before the day to its bedtime: maintenance for the day: `maintenance_kcal` from `settings`, or when it is `auto`, (10 × `weight_kg` + 6.25 × `height_cm` − 5 × `age` + 5 for `sex` m, − 161 for f) × `daily_activity`, rounded to 10 kcal (2200 if the profile is incomplete); plus for each sport session max(0, kcal − the basal share of that time). The basal rate while asleep (`sleep_from`→`sleep_to`) is `sleep_ratio` × the awake rate, and the day sums to the maintenance figure.
 
 ## 9. Errors

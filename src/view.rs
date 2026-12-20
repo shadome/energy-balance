@@ -534,16 +534,7 @@ pub fn install_section(st: &State) -> String {
         _ => String::new(),
     };
     let version = if st.version.is_empty() { String::new() } else { format!(" Version {}.", esc(&st.version)) };
-    // The licence asks for the source to be named, and for changes to be said.
-    let food_data = match &st.ciqual {
-        Some(c) => format!(
-            r#"<p class="note" id="ciqual">Food data: Anses, Ciqual table {} (DOI 10.57745/RDMHWY), Licence Ouverte / Etalab 2.0. {} foods, vegetarian: meat, fish and baby food left out, and reformatted.</p>"#,
-            esc(&c.version),
-            c.foods.len()
-        ),
-        None => String::new(),
-    };
-    format!(r#"<section class="grp" id="inst"><div class="ghead"><span>App</span></div>{button}<p class="note">{msg}{version}</p>{food_data}</section>"#)
+    format!(r#"<section class="grp" id="inst"><div class="ghead"><span>App</span></div>{button}<p class="note">{msg}{version}</p></section>"#)
 }
 
 // ---------------------------------------------------------------- Toast
